@@ -1,0 +1,22 @@
+@use "./style/button.scss" ;
+
+*{
+    margin: 0%;
+    padding: 0%;
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root{
+    width: 100%;
+    min-height: 100%;
+    color: #ffffff;
+    background-color: #0b0e13;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.highlight{
+    color: #c31541;
+    font-weight: 600;
+}

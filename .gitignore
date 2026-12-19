@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+Backend/.env
+
+# Build output
+Frontend/dist/
+Frontend/dist-ssr/
+
+# Logs and local files
+*.log
+*.local
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
