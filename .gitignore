@@ -17,6 +17,7 @@ Frontend/dist-ssr/
 *.local
 .DS_Store
 Thumbs.db
+Backend/uploads/
 
 # Editors
 .vscode/*
