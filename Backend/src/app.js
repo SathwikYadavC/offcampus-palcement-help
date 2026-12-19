@@ -14,9 +14,13 @@ app.use(cors({
 /* require all rotes here */
 const authRouter = require('./routes/auth.routes');
 const interviewRouter = require('./routes/interview.routes');
+const resumeIntelligenceRouter = require('./routes/resumeIntelligence.routes');
+const jobDiscoveryRouter = require('./routes/jobDiscovery.routes');
 
 /* using all the routes here*/
 app.use('/api/auth', authRouter);
 app.use('/api/interview', interviewRouter);
+app.use('/api/agents/resume', resumeIntelligenceRouter);
+app.use('/api/agents/jobs', jobDiscoveryRouter);
 
 module.exports = app;

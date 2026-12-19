@@ -1,7 +1,7 @@
 import React, { useState, useRef } from "react";
 import { useInterview } from "../hooks/useinterview.js";
 import "../style/home.scss";
-import { useNavigate } from "react-router";
+import { useNavigate, Link } from "react-router";
 import { useAuth } from "../../auth/hooks/useAuth.js";
 
 const Home = () => {
@@ -66,6 +66,9 @@ const Home = () => {
           <p>
             Let AI analyze the job requirements and your unique profile to
             <br className="desktop-break" /> build a winning strategy.
+          </p>
+          <p style={{ marginTop: "0.75rem" }}>
+            <Link to="/resume-analyzer">Open Resume Intelligence Agent →</Link>
           </p>
         </header>
 
