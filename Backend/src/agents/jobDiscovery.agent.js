@@ -1,13 +1,14 @@
 const crypto = require('node:crypto');
 const { parseDocument, DomUtils } = require('htmlparser2');
 const { z } = require('zod');
-const { GEMINI_MODEL } = require('../services/ai.service');
+const { GEMINI_MODEL, GEMINI_FALLBACK_MODELS } = require('../services/ai.service');
+const { callGeminiWithRetry } = require('../services/geminiRetry.service');
 const jobDescriptionService = require('../services/job-description.service');
 const { JobListingSchema } = require('./schemas/jobListing.schema');
 const { ALL_KNOWN_SKILLS } = require('./schemas/skillVocabulary');
 
 const PARSER_VERSION = '1.0.0';
-const MAX_DESCRIPTION_LENGTH = 12000;
+const MAX_DESCRIPTION_LENGTH = 50000;
 
 class JobDiscoveryError extends Error {
     constructor(message, statusCode = 500, code = 'JOB_DISCOVERY_ERROR') {
@@ -26,12 +27,25 @@ function normalizeLower(value) {
     return normalizeWhitespace(value).toLowerCase();
 }
 
+function decodeBasicEntities(text) {
+    return String(text ?? '')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&quot;/g, '"');
+}
+
 function stripHtml(html) {
     if (!html || typeof html !== 'string') {
         return '';
     }
-    const doc = parseDocument(html);
-    return normalizeWhitespace(DomUtils.textContent(doc));
+    const spaced = html
+        .replace(/<\s*br\s*\/?>/gi, ' ')
+        .replace(/<\/\s*(?:p|div|li|ul|ol|h[1-6]|tr|td|th|section|article|blockquote)\s*>/gi, ' ');
+    const doc = parseDocument(spaced);
+    return normalizeWhitespace(decodeBasicEntities(DomUtils.textContent(doc)));
 }
 
 function escapeRegex(str) {
@@ -131,15 +145,18 @@ ${boundedDescription}
 
 Return JSON with "required" and "preferred" string arrays.`;
 
-    const response = await client.interactions.create({
-        model: GEMINI_MODEL,
-        input: prompt,
-        response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: z.toJSONSchema(geminiSkillsSchema)
-        }
-    });
+    const response = await callGeminiWithRetry(
+        ({ model }) => client.interactions.create({
+            model,
+            input: prompt,
+            response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: z.toJSONSchema(geminiSkillsSchema)
+            }
+        }),
+        { model: GEMINI_MODEL, fallbackModels: GEMINI_FALLBACK_MODELS }
+    );
 
     if (!response || typeof response.output_text !== 'string' || !response.output_text.trim()) {
         return { required: [], preferred: [] };
@@ -439,11 +456,100 @@ async function discoverFromRss(feedUrl, { fetchFn = fetch } = {}) {
     });
 }
 
+function normalizeRemotivePayload(payload, source) {
+    const rawItems = Array.isArray(payload) ? payload : payload?.jobs || [];
+    if (!Array.isArray(rawItems)) {
+        throw new JobDiscoveryError('Remotive API returned an unexpected payload shape.', 502, 'INVALID_API_PAYLOAD');
+    }
+    return rawItems.map((item) => ({
+        externalId: item.id !== undefined ? String(item.id) : undefined,
+        title: item.title || item.role || item.position,
+        company: item.company_name || item.company || item.organization,
+        companyLogo: item.company_logo || item.logo,
+        description: stripHtml(item.description || item.content || ''),
+        url: item.url || item.apply_url || source.url,
+        applyUrl: item.apply_url || item.url || source.url,
+        sourceUrl: item.url || source.url,
+        location: item.candidate_required_location || item.location || (item.remote ? 'Remote' : undefined),
+        employmentType: item.job_type || item.employment_type,
+        postedAt: item.publication_date || item.created_at || item.postedAt
+    }));
+}
+
+function normalizeArbeitnowPayload(payload, source) {
+    const rawItems = payload?.data || [];
+    if (!Array.isArray(rawItems)) {
+        throw new JobDiscoveryError('Arbeitnow API returned an unexpected payload shape.', 502, 'INVALID_API_PAYLOAD');
+    }
+    return rawItems.map((item) => {
+        const createdAt = typeof item.created_at === 'number'
+            ? new Date(item.created_at * 1000).toISOString()
+            : item.created_at;
+        const jobType = Array.isArray(item.job_types) ? item.job_types[0] : item.job_types;
+        const loc = item.remote
+            ? (item.location ? `${item.location}, Remote` : 'Remote')
+            : item.location;
+
+        return {
+            externalId: item.slug ? String(item.slug) : undefined,
+            title: item.title,
+            company: item.company_name,
+            description: stripHtml(item.description || ''),
+            url: item.url || source.url,
+            applyUrl: item.url || source.url,
+            sourceUrl: item.url || source.url,
+            location: loc,
+            employmentType: jobType,
+            postedAt: createdAt
+        };
+    });
+}
+
+function normalizeJobicyPayload(payload, source) {
+    const rawItems = payload?.jobs || [];
+    if (!Array.isArray(rawItems)) {
+        throw new JobDiscoveryError('Jobicy API returned an unexpected payload shape.', 502, 'INVALID_API_PAYLOAD');
+    }
+    return rawItems.map((item) => {
+        const jobType = Array.isArray(item.jobType) ? item.jobType[0] : item.jobType;
+        const department = Array.isArray(item.jobIndustry) ? item.jobIndustry[0] : item.jobIndustry;
+        const minSal = typeof item.annualSalaryMin === 'number' ? item.annualSalaryMin : undefined;
+        const maxSal = typeof item.annualSalaryMax === 'number' ? item.annualSalaryMax : undefined;
+
+        return {
+            externalId: item.id !== undefined ? String(item.id) : undefined,
+            title: item.jobTitle,
+            company: item.companyName,
+            companyLogo: item.companyLogo || undefined,
+            department,
+            description: stripHtml(item.jobDescription || ''),
+            summary: item.jobExcerpt ? stripHtml(item.jobExcerpt) : undefined,
+            url: item.url || source.url,
+            applyUrl: item.url || source.url,
+            sourceUrl: item.url || source.url,
+            location: item.jobGeo ? `${item.jobGeo}, Remote` : 'Remote',
+            employmentType: jobType,
+            experienceLevel: item.jobLevel,
+            postedAt: item.pubDate,
+            ...(minSal !== undefined || maxSal !== undefined
+                ? {
+                    salary: {
+                        ...(minSal !== undefined ? { min: minSal } : {}),
+                        ...(maxSal !== undefined ? { max: maxSal } : {}),
+                        ...(item.salaryCurrency ? { currency: String(item.salaryCurrency) } : {}),
+                        period: 'year'
+                    }
+                }
+                : {})
+        };
+    });
+}
+
 /**
  * Fetches raw job listings from a supported public JSON job API.
- * Reads any required API key from process.env[source.apiKeyEnv].
+ * Dispatches payload normalization by `source.name` with a bounded fetch timeout.
  */
-async function discoverFromApi(source, { fetchFn = fetch } = {}) {
+async function discoverFromApi(source, { fetchFn = fetch, timeoutMs = 15000 } = {}) {
     const headers = { Accept: 'application/json' };
     if (source.apiKeyEnv) {
         const apiKey = process.env[source.apiKeyEnv];
@@ -457,9 +563,14 @@ async function discoverFromApi(source, { fetchFn = fetch } = {}) {
         headers.Authorization = `Bearer ${apiKey}`;
     }
 
+    const fetchOptions = { headers };
+    if (typeof AbortSignal?.timeout === 'function' && timeoutMs > 0) {
+        fetchOptions.signal = AbortSignal.timeout(timeoutMs);
+    }
+
     let response;
     try {
-        response = await fetchFn(source.url, { headers });
+        response = await fetchFn(source.url, fetchOptions);
     } catch (error) {
         throw new JobDiscoveryError(`Failed to fetch job API: ${error.message}`, 502, 'API_FETCH_ERROR');
     }
@@ -469,26 +580,18 @@ async function discoverFromApi(source, { fetchFn = fetch } = {}) {
     }
 
     const payload = await response.json();
-    const rawItems = Array.isArray(payload)
-        ? payload
-        : payload.jobs || payload.data || payload.results || [];
-
-    if (!Array.isArray(rawItems)) {
-        throw new JobDiscoveryError('Job API returned an unexpected payload shape.', 502, 'INVALID_API_PAYLOAD');
+    const normalizers = {
+        remotive: normalizeRemotivePayload,
+        arbeitnow: normalizeArbeitnowPayload,
+        jobicy: normalizeJobicyPayload
+    };
+    const key = String(source.name || '').toLowerCase();
+    const normalizer = normalizers[key];
+    if (!normalizer) {
+        throw new JobDiscoveryError(`Unsupported source: ${source.name || 'unknown'}`, 400, 'UNSUPPORTED_SOURCE');
     }
 
-    return rawItems.map((item) => ({
-        externalId: item.id !== undefined ? String(item.id) : undefined,
-        title: item.title || item.role || item.position,
-        company: item.company_name || item.company || item.organization,
-        companyLogo: item.company_logo || item.logo,
-        description: item.description || item.content || '',
-        url: item.url || item.apply_url || source.url,
-        applyUrl: item.apply_url || item.url || source.url,
-        location: item.candidate_required_location || item.location || (item.remote ? 'Remote' : undefined),
-        employmentType: item.job_type || item.employment_type,
-        postedAt: item.publication_date || item.created_at || item.postedAt
-    }));
+    return normalizer(payload, source);
 }
 
 /**
@@ -532,8 +635,8 @@ async function discoverJobs(sources, {
     const errors = [];
     const seenFingerprints = new Set();
 
-    for (const source of sources) {
-        try {
+    const settled = await Promise.allSettled(
+        sources.map(async (source) => {
             let rawItems = [];
             if (source.type === 'rss') {
                 rawItems = await discoverFromRss(source.url, { fetchFn });
@@ -544,45 +647,65 @@ async function discoverJobs(sources, {
             } else {
                 throw new JobDiscoveryError(`Unsupported source type: ${source.type}`, 400, 'UNSUPPORTED_SOURCE');
             }
+            return { source, rawItems };
+        })
+    );
 
-            const sourceMeta = {
-                type: source.type,
-                name: source.name || source.type.toUpperCase(),
-                url: source.url
-            };
-
-            for (const rawItem of rawItems) {
-                try {
-                    const normalized = await normalizeListing(rawItem, sourceMeta, { aiClient });
-                    if (!seenFingerprints.has(normalized.fingerprint)) {
-                        seenFingerprints.add(normalized.fingerprint);
-                        listings.push(normalized);
-                    }
-                } catch (itemError) {
-                    errors.push({
-                        sourceUrl: source.url,
-                        sourceType: source.type,
-                        message: itemError.message
-                    });
-                }
-            }
-        } catch (sourceError) {
+    for (let i = 0; i < settled.length; i += 1) {
+        const result = settled[i];
+        const source = sources[i];
+        if (result.status === 'rejected') {
             errors.push({
                 sourceUrl: source?.url,
                 sourceType: source?.type,
-                message: sourceError.message
+                message: result.reason?.message || 'Source discovery failed'
             });
+            continue;
+        }
+
+        const { rawItems } = result.value;
+        const sourceMeta = {
+            type: source.type,
+            name: source.name || source.type.toUpperCase(),
+            url: source.url
+        };
+
+        for (const rawItem of rawItems) {
+            try {
+                const normalized = await normalizeListing(rawItem, sourceMeta, { aiClient });
+                if (!seenFingerprints.has(normalized.fingerprint)) {
+                    seenFingerprints.add(normalized.fingerprint);
+                    listings.push(normalized);
+                }
+            } catch (itemError) {
+                errors.push({
+                    sourceUrl: source.url,
+                    sourceType: source.type,
+                    message: itemError.message
+                });
+            }
         }
     }
 
     return { listings, errors };
 }
 
+const DEFAULT_JOB_SOURCES = [
+    { type: 'api', name: 'remotive', url: 'https://remotive.com/api/remote-jobs' },
+    { type: 'api', name: 'arbeitnow', url: 'https://www.arbeitnow.com/api/job-board-api' },
+    { type: 'api', name: 'jobicy', url: 'https://jobicy.com/api/v2/remote-jobs' }
+];
+
 module.exports = {
     JobDiscoveryError,
     PARSER_VERSION,
+    DEFAULT_JOB_SOURCES,
+    stripHtml,
     discoverFromRss,
     discoverFromApi,
+    normalizeRemotivePayload,
+    normalizeArbeitnowPayload,
+    normalizeJobicyPayload,
     discoverFromUrl,
     normalizeListing,
     computeFingerprint,

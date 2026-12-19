@@ -1,7 +1,6 @@
-const fs = require('node:fs');
-const fsp = require('node:fs/promises');
 const path = require('node:path');
 const TailoredResumeModel = require('../models/tailoredResume.model');
+const artifactStorage = require('../adapters/artifactStorage.adapter');
 const {
     generateTailoredResume,
     ResumeOptimizationError
@@ -14,36 +13,29 @@ function sanitizeSegment(value) {
 }
 
 function buildArtifactKey(userId, jobId) {
-    return `${sanitizeSegment(userId)}_${sanitizeSegment(jobId)}_${Date.now()}.pdf`;
+    return `tailored-resumes/${sanitizeSegment(userId)}_${sanitizeSegment(jobId)}_${Date.now()}.pdf`;
 }
 
-/**
- * Thin local artifact storage adapter (isolated so Phase 9 can swap to S3).
- */
-async function saveArtifact(buffer, key, { artifactRoot = ARTIFACT_ROOT } = {}) {
-    await fsp.mkdir(artifactRoot, { recursive: true });
-    const fullPath = path.join(artifactRoot, key);
-    await fsp.writeFile(fullPath, buffer);
-    const relativePath = path.posix.join('uploads/tailored-resumes', key);
+function normalizeAdapterKey(key) {
+    if (!key) return key;
+    return String(key).includes('/') ? String(key) : `tailored-resumes/${key}`;
+}
+
+async function saveArtifact(buffer, key) {
+    const adapterKey = normalizeAdapterKey(key);
+    const res = await artifactStorage.saveArtifact(buffer, adapterKey, { contentType: 'application/pdf' });
     return {
-        storage: 'local',
-        path: relativePath,
-        key,
-        bytes: buffer.length,
+        storage: res.storage,
+        path: path.posix.join('uploads', res.key),
+        key: res.key,
+        bytes: res.bytes,
         generatedAt: new Date().toISOString()
     };
 }
 
-async function deleteArtifact(key, { artifactRoot = ARTIFACT_ROOT } = {}) {
+async function deleteArtifact(key) {
     if (!key) return;
-    const fullPath = path.join(artifactRoot, path.basename(key));
-    try {
-        await fsp.unlink(fullPath);
-    } catch (err) {
-        if (err.code !== 'ENOENT') {
-            throw err;
-        }
-    }
+    await artifactStorage.deleteArtifact(normalizeAdapterKey(key));
 }
 
 async function upsertTailoredResume(
@@ -98,6 +90,36 @@ async function upsertTailoredResume(
     return existing.save();
 }
 
+async function listTailoredResumes(
+    userId,
+    { page = 1, limit = 20 } = {},
+    { tailoredResumeModel = TailoredResumeModel } = {}
+) {
+    const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+    const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20));
+    const skip = (safePage - 1) * safeLimit;
+
+    const [items, total] = await Promise.all([
+        tailoredResumeModel
+            .find({ userId })
+            .sort({ updatedAt: -1 })
+            .skip(skip)
+            .limit(safeLimit)
+            .select('_id jobId targetRole metadata pdf createdAt updatedAt'),
+        tailoredResumeModel.countDocuments({ userId })
+    ]);
+
+    return {
+        items,
+        pagination: {
+            page: safePage,
+            limit: safeLimit,
+            total,
+            totalPages: Math.ceil(total / safeLimit)
+        }
+    };
+}
+
 async function getTailoredResume(userId, jobId, { tailoredResumeModel = TailoredResumeModel } = {}) {
     return tailoredResumeModel.findOne({ userId, jobId });
 }
@@ -132,7 +154,7 @@ async function getPdfStream(
     jobId,
     {
         tailoredResumeModel = TailoredResumeModel,
-        artifactRoot = ARTIFACT_ROOT
+        getArtifactStreamFn = artifactStorage.getArtifactStream
     } = {}
 ) {
     const record = await tailoredResumeModel.findOne({ userId, jobId });
@@ -149,10 +171,8 @@ async function getPdfStream(
         );
     }
 
-    const fullPath = path.join(artifactRoot, path.basename(key));
-    try {
-        await fsp.access(fullPath);
-    } catch {
+    const stream = await getArtifactStreamFn(normalizeAdapterKey(key));
+    if (!stream) {
         throw new ResumeOptimizationError(
             'PDF file is missing from storage. Please regenerate the tailored resume.',
             404,
@@ -161,7 +181,7 @@ async function getPdfStream(
     }
 
     return {
-        stream: fs.createReadStream(fullPath),
+        stream,
         fileName: `tailored-resume-${sanitizeSegment(jobId)}.pdf`,
         bytes: record.pdf.bytes
     };
@@ -187,6 +207,7 @@ module.exports = {
     saveArtifact,
     deleteArtifact,
     upsertTailoredResume,
+    listTailoredResumes,
     getTailoredResume,
     getTailoredResumeById,
     deleteTailoredResume,

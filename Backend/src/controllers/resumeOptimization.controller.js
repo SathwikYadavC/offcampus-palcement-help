@@ -2,6 +2,7 @@ const { z } = require('zod');
 const { ResumeOptimizationError } = require('../agents/resumeOptimization.agent');
 const {
     generateAndSaveTailoredResume,
+    listTailoredResumes,
     getTailoredResume,
     deleteTailoredResume,
     getPdfStream
@@ -14,6 +15,7 @@ const generateRequestSchema = z.object({
 
 function createResumeOptimizationController({
     generateAndSaveFn = generateAndSaveTailoredResume,
+    listTailoredResumesFn = listTailoredResumes,
     getTailoredResumeFn = getTailoredResume,
     deleteTailoredResumeFn = deleteTailoredResume,
     getPdfStreamFn = getPdfStream
@@ -121,8 +123,44 @@ function createResumeOptimizationController({
         }
     }
 
+    async function listTailoredResumesHandler(req, res) {
+        try {
+            const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+            const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+            const { items, pagination } = await listTailoredResumesFn(req.user.id, { page, limit });
+            const resumes = items.map((doc) => {
+                const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+                if (obj.pdf && typeof obj.pdf === 'object') {
+                    const { buffer: _b, ...safePdf } = obj.pdf;
+                    obj.pdf = safePdf;
+                }
+                return {
+                    _id: obj._id,
+                    jobId: obj.jobId,
+                    targetRole: obj.targetRole,
+                    metadata: obj.metadata,
+                    pdf: obj.pdf,
+                    createdAt: obj.createdAt,
+                    updatedAt: obj.updatedAt
+                };
+            });
+            return res.status(200).json({
+                success: true,
+                resumes,
+                pagination
+            });
+        } catch (error) {
+            console.error('Failed to list tailored resumes:', error.message);
+            return res.status(500).json({
+                success: false,
+                message: 'Could not list tailored resumes.'
+            });
+        }
+    }
+
     return {
         generateTailoredResume: generateTailoredResumeHandler,
+        listTailoredResumes: listTailoredResumesHandler,
         getTailoredResume: getTailoredResumeHandler,
         downloadTailoredResumePdf: downloadTailoredResumePdfHandler,
         deleteTailoredResume: deleteTailoredResumeHandler
@@ -134,6 +172,7 @@ const defaultController = createResumeOptimizationController();
 module.exports = {
     createResumeOptimizationController,
     generateTailoredResume: defaultController.generateTailoredResume,
+    listTailoredResumes: defaultController.listTailoredResumes,
     getTailoredResume: defaultController.getTailoredResume,
     downloadTailoredResumePdf: defaultController.downloadTailoredResumePdf,
     deleteTailoredResume: defaultController.deleteTailoredResume

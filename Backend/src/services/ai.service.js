@@ -2,6 +2,10 @@ const { GoogleGenAI } = require("@google/genai");
 const { z } = require("zod");
 const puppeteer = require("puppeteer");
 const GEMINI_MODEL = "gemini-4-hydrogen";
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite"
+];
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GOOGLE_GENAI_API_KEY
@@ -135,4 +139,4 @@ Return only a JSON object with one property, "html", containing the complete res
   return pdfBuffer;
 }
 
-module.exports = {ai, GEMINI_MODEL, generateInterviewReport, generateResumePdf};
+module.exports = {ai, GEMINI_MODEL, GEMINI_FALLBACK_MODELS, generateInterviewReport, generateResumePdf};

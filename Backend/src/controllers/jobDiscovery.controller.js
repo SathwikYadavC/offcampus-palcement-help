@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { discoverJobs, JobDiscoveryError } = require('../agents/jobDiscovery.agent');
+const { discoverJobs, JobDiscoveryError, DEFAULT_JOB_SOURCES } = require('../agents/jobDiscovery.agent');
 const { upsertJobListings, listJobs, getJobById } = require('../services/jobListing.service');
 
 const discoveryRequestSchema = z.object({
@@ -20,7 +20,9 @@ function createJobDiscoveryController({
     getJobByIdFn = getJobById
 } = {}) {
     async function triggerDiscovery(req, res) {
-        const parsed = discoveryRequestSchema.safeParse(req.body);
+        const hasExplicitSources = Array.isArray(req.body?.sources) && req.body.sources.length > 0;
+        const payload = hasExplicitSources ? req.body : { sources: DEFAULT_JOB_SOURCES };
+        const parsed = discoveryRequestSchema.safeParse(payload);
         if (!parsed.success) {
             return res.status(400).json({
                 success: false,

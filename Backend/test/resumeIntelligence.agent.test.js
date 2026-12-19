@@ -454,3 +454,37 @@ test('fabrication guard leaves a clean grounded profile and missingFields untouc
     assert.deepEqual(result.skills.languages, ['English']);
     assert.deepEqual(result.missingFields, ['personalInfo.portfolio']);
 });
+
+test('agent retries transient 503 from Gemini via fallback model and succeeds on second attempt', async () => {
+    const modelsCalled = [];
+    const validProfile = createSampleProfile({
+        skills: { technical: ['JavaScript', 'Node.js'], soft: [], tools: [], languages: [] },
+        experience: [],
+        education: [],
+        projects: [],
+        certifications: [],
+        missingFields: []
+    });
+
+    const flakyAi = {
+        interactions: {
+            async create(params) {
+                modelsCalled.push(params.model);
+                if (modelsCalled.length === 1) {
+                    const err = new Error('Gemini 503 No capacity');
+                    err.status = 503;
+                    throw err;
+                }
+                return { output_text: JSON.stringify(validProfile) };
+            }
+        }
+    };
+
+    const result = await analyzeResume({
+        resumeText: 'Backend developer skilled in JavaScript and Node.js.',
+        aiClient: flakyAi
+    });
+
+    assert.deepEqual(modelsCalled, [GEMINI_MODEL, 'gemini-3.5-flash-lite']);
+    assert.deepEqual(result.skills.technical, ['JavaScript', 'Node.js']);
+});

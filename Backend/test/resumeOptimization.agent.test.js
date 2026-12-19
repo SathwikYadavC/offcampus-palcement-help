@@ -552,3 +552,52 @@ test('API enforces auth, ownership, and returns PDF content type on download', a
     assert.equal(pdfRes.status, 200);
     assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
 });
+
+test('GET /api/agents/resume-optimization lists tailored resumes for authenticated user only', async (t) => {
+    const app = express();
+    app.use(express.json());
+    let authUser = null;
+    const auth = (req, res, next) => {
+        if (!authUser) return res.status(401).json({ message: 'Unauthorized' });
+        req.user = { id: authUser };
+        next();
+    };
+
+    let capturedUserId = null;
+    const controller = createResumeOptimizationController({
+        listTailoredResumesFn: async (uid, { page, limit }) => {
+            capturedUserId = uid;
+            return {
+                items: [{
+                    _id: 'tr_1',
+                    jobId: 'job_1',
+                    targetRole: { title: 'Backend Engineer', company: 'Beta Corp' },
+                    metadata: { generatedAt: '2026-12-19T12:00:00Z', optimizationVersion: '1.0.0' },
+                    pdf: { storage: 'local', path: 'uploads/tailored-resumes/r.pdf', bytes: 1024, buffer: Buffer.from('x') },
+                    createdAt: '2026-12-19T12:00:00Z',
+                    updatedAt: '2026-12-19T12:00:00Z'
+                }],
+                pagination: { page, limit, total: 1, totalPages: 1 }
+            };
+        }
+    });
+    app.get('/api/agents/resume-optimization', auth, controller.listTailoredResumes);
+
+    const server = await new Promise((resolve) => {
+        const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    t.after(() => server.close());
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    assert.equal((await fetch(`${baseUrl}/api/agents/resume-optimization`)).status, 401);
+
+    authUser = 'user_1';
+    const res = await fetch(`${baseUrl}/api/agents/resume-optimization?page=1&limit=10`);
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.success, true);
+    assert.equal(capturedUserId, 'user_1');
+    assert.equal(body.resumes.length, 1);
+    assert.equal(body.resumes[0].pdf.buffer, undefined);
+    assert.equal(body.pagination.total, 1);
+});

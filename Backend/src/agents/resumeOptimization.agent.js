@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const puppeteer = require('puppeteer');
-const { GEMINI_MODEL } = require('../services/ai.service');
+const { GEMINI_MODEL, GEMINI_FALLBACK_MODELS } = require('../services/ai.service');
+const { callGeminiWithRetry } = require('../services/geminiRetry.service');
 const { buildResumeHtml } = require('./renderers/resumeHtml.renderer');
 const {
     TailoredResumeSchema,
@@ -272,15 +273,18 @@ async function optimizeResume(profile, job, match = null, aiClient = null) {
 
     let response;
     try {
-        response = await client.interactions.create({
-            model: GEMINI_MODEL,
-            input: prompt,
-            response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: z.toJSONSchema(TailoredResumeDraftSchema)
-            }
-        });
+        response = await callGeminiWithRetry(
+            ({ model }) => client.interactions.create({
+                model,
+                input: prompt,
+                response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: z.toJSONSchema(TailoredResumeDraftSchema)
+                }
+            }),
+            { model: GEMINI_MODEL, fallbackModels: GEMINI_FALLBACK_MODELS }
+        );
     } catch {
         throw new ResumeOptimizationError(
             'AI service failed to optimize the resume.',

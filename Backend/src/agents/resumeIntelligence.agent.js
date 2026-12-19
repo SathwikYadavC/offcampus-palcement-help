@@ -1,5 +1,6 @@
 const { z } = require('zod');
-const { GEMINI_MODEL } = require('../services/ai.service');
+const { GEMINI_MODEL, GEMINI_FALLBACK_MODELS } = require('../services/ai.service');
+const { callGeminiWithRetry } = require('../services/geminiRetry.service');
 const {
     candidateProfileSchema,
     normalizeCandidateProfileInput
@@ -146,15 +147,18 @@ async function analyzeResume({ resumeText, selfDescription = '', aiClient = null
 
     let response;
     try {
-        response = await client.interactions.create({
-            model,
-            input: prompt,
-            response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: z.toJSONSchema(candidateProfileSchema)
-            }
-        });
+        response = await callGeminiWithRetry(
+            ({ model: activeModel }) => client.interactions.create({
+                model: activeModel,
+                input: prompt,
+                response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: z.toJSONSchema(candidateProfileSchema)
+                }
+            }),
+            { model, fallbackModels: GEMINI_FALLBACK_MODELS }
+        );
     } catch (error) {
         throw new ResumeIntelligenceError(
             'AI service failed to analyze the resume. Please try again later.',

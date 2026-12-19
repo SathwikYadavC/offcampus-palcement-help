@@ -1,12 +1,9 @@
-import { useState } from 'react'
-import '../auth.form.scss'
-import { Link } from 'react-router'
-import { useAuth } from '../hooks/useAuth.js'
-import { useNavigate } from 'react-router'
-
+import React, { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { useAuth } from '../hooks/useAuth.js';
+import AuthCard from '../components/AuthCard.jsx';
 
 const Login = () => {
-
     const { loading, handleLogin } = useAuth();
     const navigate = useNavigate();
 
@@ -14,51 +11,64 @@ const Login = () => {
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
 
-const handleSubmit = async(e) => {
-    e.preventDefault();
-    setError('');
-    try {
-        await handleLogin(email, password);
-        navigate('/');
-    } catch (err) {
-        setError(err.response?.data?.message || 'Unable to log in. Please try again.');
-    }
-  } 
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        setError('');
+        try {
+            await handleLogin(email, password);
+            navigate('/');
+        } catch (err) {
+            setError(err.response?.data?.message || 'Unable to log in. Please try again.');
+        }
+    };
 
-  if (loading) {
-    return (<main><h1>Loading.....</h1></main>)
-  }
+    return (
+        <AuthCard
+            title="Welcome back"
+            subtitle="Log in to continue your job search."
+            footer={<>Don&apos;t have an account? <Link to="/register">Sign up</Link></>}
+        >
+            <form onSubmit={handleSubmit} className="auth-form-body">
+                {error && <div className="auth-error" role="alert">{error}</div>}
 
-  return (
-    <main>
-        <div className="form-container">
-            <h1>Login</h1>
+                <div className="form-field">
+                    <label className="form-label" htmlFor="email">Email</label>
+                    <input
+                        id="email"
+                        name="email"
+                        type="email"
+                        className="form-input"
+                        placeholder="Enter email address"
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        disabled={loading}
+                        required
+                    />
+                </div>
 
-            <form onSubmit={handleSubmit}>
-            {error && <p role="alert">{error}</p>}
-                
-            <div className = "input-group">
-                <label htmlFor="email">Email</label>
-                <input 
-                onChange={(e) => setEmail(e.target.value)}
-                type="email" id="email" name="email" placeholder="Enter email address" required/>
-            </div>
+                <div className="form-field">
+                    <label className="form-label" htmlFor="password">Password</label>
+                    <input
+                        id="password"
+                        name="password"
+                        type="password"
+                        className="form-input"
+                        placeholder="Enter password"
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        disabled={loading}
+                        required
+                    />
+                </div>
 
-            <div className = "input-group">
-                <label htmlFor="password">Password</label>
-                <input 
-                onChange={(e) => setPassword(e.target.value)}
-                type="password" id="password" name="password" placeholder="Enter password" required/>
-            </div>
-
-            <button className= "button primary-button" type="submit">Login</button>
-
+                <button className="button primary-button auth-submit" type="submit" disabled={loading}>
+                    {loading ? 'Logging in...' : 'Log in'}
+                </button>
             </form>
+        </AuthCard>
+    );
+};
 
-            <p>Don't have an account? <Link to="/register">Register here</Link></p>
-        </div>
-    </main>
-  )
-}
-
-export default Login
+export default Login;

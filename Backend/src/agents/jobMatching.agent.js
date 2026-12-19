@@ -1,5 +1,6 @@
 const { z } = require('zod');
-const { GEMINI_MODEL } = require('../services/ai.service');
+const { GEMINI_MODEL, GEMINI_FALLBACK_MODELS } = require('../services/ai.service');
+const { callGeminiWithRetry } = require('../services/geminiRetry.service');
 const { ALL_KNOWN_SKILLS } = require('./schemas/skillVocabulary');
 const { JobMatchSchema } = require('./schemas/jobMatch.schema');
 
@@ -364,15 +365,18 @@ ${JSON.stringify(facts, null, 2)}
 Return JSON with one property: "explanation" (<= 400 characters).`;
 
     try {
-        const response = await client.interactions.create({
-            model: GEMINI_MODEL,
-            input: prompt,
-            response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: z.toJSONSchema(explanationResponseSchema)
-            }
-        });
+        const response = await callGeminiWithRetry(
+            ({ model }) => client.interactions.create({
+                model,
+                input: prompt,
+                response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: z.toJSONSchema(explanationResponseSchema)
+                }
+            }),
+            { model: GEMINI_MODEL, fallbackModels: GEMINI_FALLBACK_MODELS }
+        );
 
         if (!response || typeof response.output_text !== 'string' || !response.output_text.trim()) {
             return { explanation: buildFallbackExplanation(match), explanationSource: 'fallback' };

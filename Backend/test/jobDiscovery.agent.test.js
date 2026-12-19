@@ -4,7 +4,12 @@ const express = require('express');
 
 const { JobListingSchema } = require('../src/agents/schemas/jobListing.schema');
 const {
+    DEFAULT_JOB_SOURCES,
     discoverFromRss,
+    discoverFromApi,
+    normalizeRemotivePayload,
+    normalizeArbeitnowPayload,
+    normalizeJobicyPayload,
     discoverFromUrl,
     normalizeListing,
     computeFingerprint,
@@ -415,4 +420,239 @@ test('API POST /discover returns 200 and GET / returns paginated results', async
     assert.equal(getRes.status, 200);
     assert.equal(getBody.jobs.length, 1);
     assert.equal(getBody.pagination.total, 1);
+});
+
+test('DEFAULT_JOB_SOURCES contains remotive, arbeitnow, and jobicy with https URLs', () => {
+    assert.ok(Array.isArray(DEFAULT_JOB_SOURCES) && DEFAULT_JOB_SOURCES.length === 3);
+    assert.deepEqual(
+        DEFAULT_JOB_SOURCES.map((s) => s.name),
+        ['remotive', 'arbeitnow', 'jobicy']
+    );
+    for (const src of DEFAULT_JOB_SOURCES) {
+        assert.equal(src.type, 'api');
+        assert.ok(src.url && src.url.startsWith('https://'));
+    }
+});
+
+test('API POST /discover with empty body or empty sources uses DEFAULT_JOB_SOURCES', async (t) => {
+    const receivedCalls = [];
+    const sample = buildFullListing();
+    const { server, baseUrl } = await createTestServer({
+        controllerDeps: {
+            discoverJobsFn: async (sources) => {
+                receivedCalls.push(sources);
+                return { listings: [sample], errors: [] };
+            },
+            upsertJobListingsFn: async () => ({ persisted: 1, inserted: 1, updated: 0 })
+        }
+    });
+    t.after(() => server.close());
+
+    const resNoBody = await fetch(`${baseUrl}/api/agents/jobs/discover`, {
+        method: 'POST'
+    });
+    assert.equal(resNoBody.status, 200);
+
+    const resEmptySources = await fetch(`${baseUrl}/api/agents/jobs/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: [] })
+    });
+    assert.equal(resEmptySources.status, 200);
+
+    assert.equal(receivedCalls.length, 2);
+    assert.deepEqual(receivedCalls[0], DEFAULT_JOB_SOURCES);
+    assert.deepEqual(receivedCalls[1], DEFAULT_JOB_SOURCES);
+});
+
+test('API POST /discover with explicit sources uses caller sources instead of defaults', async (t) => {
+    const receivedCalls = [];
+    const explicitSources = [{ type: 'url', url: 'https://acme.example.com/jobs/101' }];
+    const sample = buildFullListing();
+    const { server, baseUrl } = await createTestServer({
+        controllerDeps: {
+            discoverJobsFn: async (sources) => {
+                receivedCalls.push(sources);
+                return { listings: [sample], errors: [] };
+            },
+            upsertJobListingsFn: async () => ({ persisted: 1, inserted: 1, updated: 0 })
+        }
+    });
+    t.after(() => server.close());
+
+    const res = await fetch(`${baseUrl}/api/agents/jobs/discover`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources: explicitSources })
+    });
+    assert.equal(res.status, 200);
+    assert.equal(receivedCalls.length, 1);
+    assert.deepEqual(receivedCalls[0], explicitSources);
+});
+
+test('normalizeRemotivePayload preserves long HTML description and extracts technical skills without truncation', async () => {
+    const intro = '<p>' + 'We are building scalable cloud platforms for enterprise teams. '.repeat(80) + '</p>';
+    const reqSection = '<p>Requirements:</p><ul><li>Node.js</li><li>MongoDB</li><li>Express</li></ul><p>Must handle &amp; debug APIs.</p>';
+    const remotivePayload = {
+        jobs: [{
+            id: 901,
+            title: 'Senior Backend Engineer',
+            company_name: 'CloudScale',
+            description: intro + reqSection,
+            url: 'https://remotive.com/remote-jobs/software-dev/senior-backend-901',
+            candidate_required_location: 'Worldwide',
+            job_type: 'full_time',
+            publication_date: '2026-12-19T10:00:00'
+        }]
+    };
+
+    const rawItems = normalizeRemotivePayload(remotivePayload, {
+        type: 'api',
+        name: 'remotive',
+        url: 'https://remotive.com/api/remote-jobs'
+    });
+    assert.equal(rawItems.length, 1);
+    assert.ok(rawItems[0].description.length > 4000);
+    assert.ok(!/<[^>]+>/.test(rawItems[0].description));
+    assert.ok(rawItems[0].description.includes('Node.js'));
+    assert.ok(rawItems[0].description.includes('MongoDB'));
+    assert.ok(rawItems[0].description.includes('Express'));
+    assert.ok(rawItems[0].description.includes('& debug'));
+
+    const normalized = await normalizeListing(
+        rawItems[0],
+        { type: 'api', name: 'remotive', url: 'https://remotive.com/api/remote-jobs' }
+    );
+    assert.ok(normalized.description.raw.length > 4000);
+    assert.ok(normalized.skills.required.includes('node.js'));
+    assert.ok(normalized.skills.required.includes('mongodb'));
+    assert.ok(normalized.skills.required.includes('express'));
+});
+
+test('normalizeArbeitnowPayload maps Arbeitnow data[] items and preserves full description', () => {
+    const payload = {
+        data: [{
+            slug: 'backend-dev-1',
+            company_name: 'EuroTech',
+            title: 'Backend Developer',
+            description: '<p>Requirements: TypeScript, PostgreSQL, Docker.</p>',
+            remote: true,
+            url: 'https://www.arbeitnow.com/jobs/backend-dev-1',
+            tags: ['Backend'],
+            job_types: ['full-time'],
+            location: 'Berlin',
+            created_at: 1766100000
+        }]
+    };
+    const items = normalizeArbeitnowPayload(payload, {
+        type: 'api',
+        name: 'arbeitnow',
+        url: 'https://www.arbeitnow.com/api/job-board-api'
+    });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].externalId, 'backend-dev-1');
+    assert.equal(items[0].company, 'EuroTech');
+    assert.equal(items[0].title, 'Backend Developer');
+    assert.equal(items[0].employmentType, 'full-time');
+    assert.match(items[0].location, /Berlin.*Remote/);
+    assert.ok(items[0].description.includes('PostgreSQL'));
+});
+
+test('normalizeJobicyPayload maps Jobicy jobs[] items including salary and full description', () => {
+    const payload = {
+        jobs: [{
+            id: 555,
+            url: 'https://jobicy.com/jobs/555',
+            jobTitle: 'Platform Engineer',
+            companyName: 'RemoteWorks',
+            companyLogo: 'https://jobicy.com/logo.png',
+            jobIndustry: ['Engineering'],
+            jobType: ['full-time'],
+            jobGeo: 'USA',
+            jobLevel: 'Senior',
+            jobExcerpt: '<p>Build resilient infrastructure.</p>',
+            jobDescription: '<p>Required: Kubernetes, AWS, Terraform.</p>',
+            pubDate: '2026-12-19 08:00:00',
+            annualSalaryMin: 120000,
+            annualSalaryMax: 160000,
+            salaryCurrency: 'USD'
+        }]
+    };
+    const items = normalizeJobicyPayload(payload, {
+        type: 'api',
+        name: 'jobicy',
+        url: 'https://jobicy.com/api/v2/remote-jobs'
+    });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].externalId, '555');
+    assert.equal(items[0].title, 'Platform Engineer');
+    assert.equal(items[0].company, 'RemoteWorks');
+    assert.equal(items[0].experienceLevel, 'Senior');
+    assert.deepEqual(items[0].salary, { min: 120000, max: 160000, currency: 'USD', period: 'year' });
+    assert.ok(items[0].description.includes('Kubernetes'));
+});
+
+test('discoverFromApi handles empty jobs/data arrays without throwing', async () => {
+    const mockFetch = async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+            return { jobs: [], data: [] };
+        }
+    });
+    const res1 = await discoverFromApi(
+        { type: 'api', name: 'jobicy', url: 'https://jobicy.com/api/v2/remote-jobs' },
+        { fetchFn: mockFetch }
+    );
+    const res2 = await discoverFromApi(
+        { type: 'api', name: 'arbeitnow', url: 'https://www.arbeitnow.com/api/job-board-api' },
+        { fetchFn: mockFetch }
+    );
+    assert.deepEqual(res1, []);
+    assert.deepEqual(res2, []);
+});
+
+test('discoverJobs isolates failing API source while succeeding on the remaining two', async () => {
+    const mockFetch = async (url) => {
+        if (url.includes('arbeitnow')) {
+            throw new Error('Arbeitnow network failure');
+        }
+        if (url.includes('remotive')) {
+            return {
+                ok: true,
+                status: 200,
+                async json() {
+                    return {
+                        jobs: [{
+                            id: 1,
+                            title: 'Node Developer',
+                            company_name: 'RemCo',
+                            description: 'Required: Node.js and MongoDB.',
+                            url: 'https://remotive.com/jobs/1'
+                        }]
+                    };
+                }
+            };
+        }
+        return {
+            ok: true,
+            status: 200,
+            async json() {
+                return {
+                    jobs: [{
+                        id: 2,
+                        jobTitle: 'React Engineer',
+                        companyName: 'JobicyCo',
+                        jobDescription: 'Required: React and TypeScript.',
+                        url: 'https://jobicy.com/jobs/2'
+                    }]
+                };
+            }
+        };
+    };
+
+    const { listings, errors } = await discoverJobs(DEFAULT_JOB_SOURCES, { fetchFn: mockFetch });
+    assert.equal(listings.length, 2);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0].message, /Arbeitnow network failure/);
 });

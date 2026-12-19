@@ -16,6 +16,17 @@ resumeOptimizationRouter.post(
 );
 
 /**
+ * @route GET /api/agents/resume-optimization
+ * @description List tailored resumes for the authenticated user.
+ * @access Private
+ */
+resumeOptimizationRouter.get(
+    '/',
+    authMiddleware.authUser,
+    resumeOptimizationController.listTailoredResumes
+);
+
+/**
  * @route GET /api/agents/resume-optimization/:jobId/pdf
  * @description Download the generated tailored resume PDF for a job.
  * @access Private

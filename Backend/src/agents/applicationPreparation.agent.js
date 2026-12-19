@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { z } = require('zod');
-const { GEMINI_MODEL } = require('../services/ai.service');
+const { GEMINI_MODEL, GEMINI_FALLBACK_MODELS } = require('../services/ai.service');
+const { callGeminiWithRetry } = require('../services/geminiRetry.service');
 const { ALL_KNOWN_SKILLS } = require('./schemas/skillVocabulary');
 const {
     CoverLetterDraftSchema,
@@ -233,15 +234,18 @@ async function generateCoverLetter(profile, job, match = null, aiClient = null) 
 
     let response;
     try {
-        response = await client.interactions.create({
-            model: GEMINI_MODEL,
-            input: prompt,
-            response_format: {
-                type: 'text',
-                mime_type: 'application/json',
-                schema: z.toJSONSchema(CoverLetterDraftSchema)
-            }
-        });
+        response = await callGeminiWithRetry(
+            ({ model }) => client.interactions.create({
+                model,
+                input: prompt,
+                response_format: {
+                    type: 'text',
+                    mime_type: 'application/json',
+                    schema: z.toJSONSchema(CoverLetterDraftSchema)
+                }
+            }),
+            { model: GEMINI_MODEL, fallbackModels: GEMINI_FALLBACK_MODELS }
+        );
     } catch {
         throw new ApplicationPreparationError(
             'AI service failed to generate cover letter.',
@@ -441,15 +445,18 @@ Return JSON with an "answers" object mapping each question id to its factual ans
 
         let llmAnswers = {};
         try {
-            const response = await client.interactions.create({
-                model: GEMINI_MODEL,
-                input: prompt,
-                response_format: {
-                    type: 'text',
-                    mime_type: 'application/json',
-                    schema: z.toJSONSchema(batchSchema)
-                }
-            });
+            const response = await callGeminiWithRetry(
+                ({ model }) => client.interactions.create({
+                    model,
+                    input: prompt,
+                    response_format: {
+                        type: 'text',
+                        mime_type: 'application/json',
+                        schema: z.toJSONSchema(batchSchema)
+                    }
+                }),
+                { model: GEMINI_MODEL, fallbackModels: GEMINI_FALLBACK_MODELS }
+            );
             if (response && typeof response.output_text === 'string' && response.output_text.trim()) {
                 const parsed = batchSchema.parse(JSON.parse(response.output_text));
                 llmAnswers = parsed.answers || {};
