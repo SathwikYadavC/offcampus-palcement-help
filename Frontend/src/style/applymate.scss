@@ -405,14 +405,6 @@
     gap: var(--space-4);
   }
 
-  .gate-card--primary {
-    border-color: rgba(241, 38, 104, 0.55);
-  }
-
-  .gate-card--amber {
-    border-color: rgba(183, 121, 31, 0.65);
-  }
-
   .resumes-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

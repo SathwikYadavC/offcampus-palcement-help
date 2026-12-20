@@ -44,14 +44,11 @@ function MyResumesPage() {
         setDownloadingId(item.jobId);
         setError('');
         try {
-            const blob = await downloadResumePdf(item.jobId);
+            const { blob, filename } = await downloadResumePdf(item.jobId);
             const url = window.URL.createObjectURL(blob);
             const link = document.createElement('a');
-            const companySlug = (item.targetRole?.company || item.jobId || 'resume')
-                .toLowerCase()
-                .replace(/[^a-z0-9]+/g, '-');
             link.href = url;
-            link.download = `tailored-resume-${companySlug}.pdf`;
+            link.download = filename || `tailored-resume-${item.jobId}.pdf`;
             document.body.appendChild(link);
             link.click();
             link.remove();

@@ -16,7 +16,14 @@ export async function downloadResumePdf(jobId) {
     const response = await api.get(`/api/agents/resume-optimization/${jobId}/pdf`, {
         responseType: 'blob'
     });
-    return response.data;
+    const headerName = response.headers?.['x-resume-filename'];
+    let filename = headerName;
+    if (!filename) {
+        const cd = response.headers?.['content-disposition'] || '';
+        const match = /filename\*?=(?:UTF-8''|"?)([^";]+)/i.exec(cd);
+        filename = match ? decodeURIComponent(match[1]) : `tailored-resume-${jobId}.pdf`;
+    }
+    return { blob: response.data, filename };
 }
 
 export async function generateTailoredResume(jobId) {

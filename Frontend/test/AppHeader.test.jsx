@@ -42,7 +42,7 @@ describe('AppHeader', () => {
         expect(screen.getByText('My Resumes')).toBeTruthy();
         expect(screen.getByText('Manual Apply')).toBeTruthy();
         expect(screen.getByText('Applied Jobs')).toBeTruthy();
-        expect(screen.getByText('Workflow')).toBeTruthy();
+        expect(screen.queryByText('Workflow')).toBeNull();
         expect(screen.getByText('Logout')).toBeTruthy();
     });
 });

@@ -37,6 +37,7 @@ const tailoredResumeSchema = new mongoose.Schema({
     education: { type: [mongoose.Schema.Types.Mixed], default: [] },
     projects: { type: [mongoose.Schema.Types.Mixed], default: [] },
     certifications: { type: [String], default: [] },
+    achievements: { type: [String], default: [] },
     removedContent: { type: [String], default: [] },
     metadata: {
         generatedAt: { type: String, required: true },

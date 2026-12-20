@@ -15,15 +15,22 @@ function ProtectedRoute({ children, requireProfile = false }) {
         setProfileStatus('checking');
 
         getCandidateProfile()
-            .then(() => {
-                if (active) setProfileStatus('ready');
+            .then((res) => {
+                if (!active) return;
+                if (res?.data?.candidateProfile) {
+                    setProfileStatus('ready');
+                } else {
+                    setProfileStatus('missing');
+                }
             })
             .catch((err) => {
                 if (!active) return;
-                if (err?.response?.status === 404) {
+                if (err?.response?.status === 401) {
+                    setProfileStatus('unauthenticated');
+                } else if (err?.response?.status === 404) {
                     setProfileStatus('missing');
                 } else {
-                    setProfileStatus('missing');
+                    setProfileStatus('error');
                 }
             });
 
@@ -41,12 +48,24 @@ function ProtectedRoute({ children, requireProfile = false }) {
         );
     }
 
-    if (!user) {
+    if (!user || profileStatus === 'unauthenticated') {
         return <Navigate to="/login" replace />;
     }
 
     if (requireProfile && profileStatus === 'missing') {
         return <Navigate to="/onboarding" replace />;
+    }
+
+    if (requireProfile && profileStatus === 'error') {
+        return (
+            <main className="applymate-page">
+                <div className="page-shell">
+                    <p className="error-text" role="alert">
+                        Could not verify your profile right now. Please refresh and try again.
+                    </p>
+                </div>
+            </main>
+        );
     }
 
     return children;

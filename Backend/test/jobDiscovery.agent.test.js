@@ -422,28 +422,20 @@ test('API POST /discover returns 200 and GET / returns paginated results', async
     assert.equal(getBody.pagination.total, 1);
 });
 
-test('DEFAULT_JOB_SOURCES contains remotive, arbeitnow, and jobicy with https URLs', () => {
-    assert.ok(Array.isArray(DEFAULT_JOB_SOURCES) && DEFAULT_JOB_SOURCES.length === 3);
-    assert.deepEqual(
-        DEFAULT_JOB_SOURCES.map((s) => s.name),
-        ['remotive', 'arbeitnow', 'jobicy']
-    );
-    for (const src of DEFAULT_JOB_SOURCES) {
-        assert.equal(src.type, 'api');
-        assert.ok(src.url && src.url.startsWith('https://'));
-    }
+test('DEFAULT_JOB_SOURCES is empty', () => {
+    assert.ok(Array.isArray(DEFAULT_JOB_SOURCES));
+    assert.equal(DEFAULT_JOB_SOURCES.length, 0);
 });
 
-test('API POST /discover with empty body or empty sources uses DEFAULT_JOB_SOURCES', async (t) => {
+test('API POST /discover with empty body or empty sources returns 0 listings and guidance message', async (t) => {
     const receivedCalls = [];
-    const sample = buildFullListing();
     const { server, baseUrl } = await createTestServer({
         controllerDeps: {
             discoverJobsFn: async (sources) => {
                 receivedCalls.push(sources);
-                return { listings: [sample], errors: [] };
+                return { listings: [], errors: [] };
             },
-            upsertJobListingsFn: async () => ({ persisted: 1, inserted: 1, updated: 0 })
+            upsertJobListingsFn: async () => ({ persisted: 0, inserted: 0, updated: 0 })
         }
     });
     t.after(() => server.close());
@@ -452,6 +444,10 @@ test('API POST /discover with empty body or empty sources uses DEFAULT_JOB_SOURC
         method: 'POST'
     });
     assert.equal(resNoBody.status, 200);
+    const bodyNoBody = await resNoBody.json();
+    assert.deepEqual(bodyNoBody.listings, []);
+    assert.equal(bodyNoBody.persisted, 0);
+    assert.match(bodyNoBody.message, /No sources configured/);
 
     const resEmptySources = await fetch(`${baseUrl}/api/agents/jobs/discover`, {
         method: 'POST',
@@ -459,10 +455,10 @@ test('API POST /discover with empty body or empty sources uses DEFAULT_JOB_SOURC
         body: JSON.stringify({ sources: [] })
     });
     assert.equal(resEmptySources.status, 200);
-
-    assert.equal(receivedCalls.length, 2);
-    assert.deepEqual(receivedCalls[0], DEFAULT_JOB_SOURCES);
-    assert.deepEqual(receivedCalls[1], DEFAULT_JOB_SOURCES);
+    const bodyEmpty = await resEmptySources.json();
+    assert.deepEqual(bodyEmpty.listings, []);
+    assert.equal(bodyEmpty.persisted, 0);
+    assert.equal(receivedCalls.length, 0);
 });
 
 test('API POST /discover with explicit sources uses caller sources instead of defaults', async (t) => {
@@ -651,7 +647,12 @@ test('discoverJobs isolates failing API source while succeeding on the remaining
         };
     };
 
-    const { listings, errors } = await discoverJobs(DEFAULT_JOB_SOURCES, { fetchFn: mockFetch });
+    const sources = [
+        { type: 'api', name: 'remotive', url: 'https://remotive.com/api/remote-jobs' },
+        { type: 'api', name: 'arbeitnow', url: 'https://www.arbeitnow.com/api/job-board-api' },
+        { type: 'api', name: 'jobicy', url: 'https://jobicy.com/api/v2/remote-jobs' }
+    ];
+    const { listings, errors } = await discoverJobs(sources, { fetchFn: mockFetch });
     assert.equal(listings.length, 2);
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /Arbeitnow network failure/);

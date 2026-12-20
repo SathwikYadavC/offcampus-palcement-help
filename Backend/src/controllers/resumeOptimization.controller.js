@@ -13,6 +13,27 @@ const generateRequestSchema = z.object({
     useMatch: z.boolean().default(true)
 });
 
+function sanitizeFilenameSegment(s) {
+    return String(s || '')
+        .replace(/[\\/:*?"<>|']/g, '')
+        .replace(/[,;]+/g, '_')
+        .replace(/\s+/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40);
+}
+
+function buildResumeFilename(tailoredResume, jobId) {
+    const fullName = sanitizeFilenameSegment(tailoredResume?.contact?.fullName || '');
+    const company = sanitizeFilenameSegment(tailoredResume?.targetRole?.company || '');
+    const role = sanitizeFilenameSegment(tailoredResume?.targetRole?.title || '');
+    if (!fullName || !company || !role) {
+        return `tailored-resume-${jobId}.pdf`;
+    }
+    const base = [fullName, company, role].join('_').slice(0, 116).replace(/_+$/g, '');
+    return `${base}.pdf`;
+}
+
 function createResumeOptimizationController({
     generateAndSaveFn = generateAndSaveTailoredResume,
     listTailoredResumesFn = listTailoredResumes,
@@ -80,11 +101,13 @@ function createResumeOptimizationController({
 
     async function downloadTailoredResumePdfHandler(req, res) {
         try {
-            const { stream, fileName } = await getPdfStreamFn(req.user.id, req.params.jobId);
-            res.set({
-                'Content-Type': 'application/pdf',
-                'Content-Disposition': `attachment; filename="${fileName}"`
-            });
+            const { stream, fileName, tailoredResume } = await getPdfStreamFn(req.user.id, req.params.jobId);
+            const filename = tailoredResume
+                ? buildResumeFilename(tailoredResume, req.params.jobId)
+                : (fileName || `tailored-resume-${req.params.jobId}.pdf`);
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+            res.setHeader('X-Resume-Filename', filename);
             return stream.pipe(res);
         } catch (error) {
             if (error instanceof ResumeOptimizationError) {
@@ -171,6 +194,8 @@ const defaultController = createResumeOptimizationController();
 
 module.exports = {
     createResumeOptimizationController,
+    sanitizeFilenameSegment,
+    buildResumeFilename,
     generateTailoredResume: defaultController.generateTailoredResume,
     listTailoredResumes: defaultController.listTailoredResumes,
     getTailoredResume: defaultController.getTailoredResume,

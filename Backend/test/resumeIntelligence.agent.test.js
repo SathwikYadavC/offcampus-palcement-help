@@ -549,3 +549,68 @@ test('agent retries transient 503 from Gemini via fallback model and succeeds on
     assert.deepEqual(modelsCalled, [GEMINI_MODEL, 'gemini-3.5-flash-lite']);
     assert.deepEqual(result.skills.technical, ['JavaScript', 'Node.js']);
 });
+
+test('PATCH /api/agents/resume/profile updates full profile sections without erasing unrelated sections and enforces user scope', async (t) => {
+    const { updateCandidateProfileSections } = require('../src/services/candidateProfile.service');
+    const db = [
+        {
+            user: 'user_123',
+            personalInfo: { fullName: 'Rohan Verma' },
+            summary: 'Initial summary',
+            skills: { technical: ['Node.js'], tools: [] },
+            experience: [{ company: 'Acme', role: 'Dev', detailedDescription: 'Built APIs' }],
+            projects: [],
+            targetJobProfiles: [],
+            async save() { return this; }
+        }
+    ];
+    const mockModel = {
+        async findOne({ user }) {
+            return db.find((d) => String(d.user) === String(user)) || null;
+        }
+    };
+
+    const { server, baseUrl } = await createTestServer({
+        isAuthenticated: true,
+        controllerDeps: {
+            candidateProfileModel: mockModel,
+            updateProfileSectionsFn: (args) => updateCandidateProfileSections({
+                ...args,
+                userModel: null
+            })
+        }
+    });
+    t.after(() => server.close());
+
+    const res = await fetch(`${baseUrl}/api/agents/resume/profile`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            projects: [{
+                name: 'ApplyMate',
+                description: 'Full-stack job matching platform with Node.js and MongoDB.',
+                technologies: ['Node.js', 'MongoDB']
+            }],
+            targetJobProfiles: [{
+                targetTitle: 'Backend Developer',
+                workMode: 'hybrid',
+                preferredLocations: ['Bengaluru']
+            }]
+        })
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.data.candidateProfile.summary, 'Initial summary');
+    assert.equal(body.data.candidateProfile.experience[0].detailedDescription, 'Built APIs');
+    assert.equal(body.data.candidateProfile.projects[0].name, 'ApplyMate');
+    assert.equal(body.data.candidateProfile.targetJobProfiles[0].targetTitle, 'Backend Developer');
+
+    // User B cannot update User A's profile
+    const otherUserRes = await updateCandidateProfileSections({
+        userId: 'user_other',
+        updates: { summary: 'Hacked' },
+        candidateProfileModel: mockModel,
+        userModel: null
+    });
+    assert.equal(otherUserRes, null);
+});

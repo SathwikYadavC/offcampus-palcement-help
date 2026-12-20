@@ -9,10 +9,9 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import { RootLayout, RootRoute } from "./components/RootLayout";
 import OnboardingPage from "./features/onboarding/pages/OnboardingPage";
 import DashboardPage from "./features/dashboard/pages/DashboardPage";
+import ProfilePage from "./features/dashboard/pages/ProfilePage";
 import JobsPage from "./features/jobs/pages/JobsPage";
 import MyResumesPage from "./features/resumes/pages/MyResumesPage";
-import WorkflowListPage from "./features/workflow/pages/WorkflowListPage";
-import WorkflowDetailPage from "./features/workflow/pages/WorkflowDetailPage";
 import ManualApplyPage from "./features/manual-apply/pages/ManualApplyPage";
 import AppliedJobsPage from "./features/applications/pages/AppliedJobsPage";
 
@@ -45,6 +44,10 @@ export const router = createBrowserRouter([
                 element: <ProtectedRoute requireProfile><DashboardPage /></ProtectedRoute>
             },
             {
+                path: "/profile",
+                element: <ProtectedRoute requireProfile><ProfilePage /></ProtectedRoute>
+            },
+            {
                 path: "/jobs",
                 element: <ProtectedRoute requireProfile><JobsPage /></ProtectedRoute>
             },
@@ -59,14 +62,6 @@ export const router = createBrowserRouter([
             {
                 path: "/applications",
                 element: <ProtectedRoute requireProfile><AppliedJobsPage /></ProtectedRoute>
-            },
-            {
-                path: "/workflow",
-                element: <ProtectedRoute requireProfile><WorkflowListPage /></ProtectedRoute>
-            },
-            {
-                path: "/workflow/:threadId",
-                element: <ProtectedRoute requireProfile><WorkflowDetailPage /></ProtectedRoute>
             },
             {
                 path: "/interview",

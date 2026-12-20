@@ -265,8 +265,9 @@ function DashboardPage() {
                                 Last analyzed: {new Date(extractedDate).toLocaleDateString()}
                             </p>
                         )}
-                        <div style={{ marginTop: '1rem' }}>
+                        <div className="action-row" style={{ marginTop: '1rem' }}>
                             <Link className="button secondary-button" to="/onboarding">Re-upload</Link>
+                            <Link className="button primary-button" to="/profile">Edit full profile</Link>
                         </div>
                     </article>
                 </section>

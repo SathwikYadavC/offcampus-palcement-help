@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { analyzeResume } from '../services/onboarding.api.js';
-import { getCandidateProfile, updatePreferredLocation } from '../../resume-intelligence/services/resumeIntelligence.api.js';
+import {
+    getCandidateProfile,
+    updateCandidateProfile,
+    updatePreferredLocation
+} from '../../resume-intelligence/services/resumeIntelligence.api.js';
+import ProfileBuilderForm from '../components/ProfileBuilderForm.jsx';
 import ProgressCard from '../../../components/ProgressCard.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import StepTimeline from '../../../components/StepTimeline.jsx';
@@ -61,6 +66,7 @@ function OnboardingPage() {
     const [preferredCity, setPreferredCity] = useState('');
     const [preferredRemoteOnly, setPreferredRemoteOnly] = useState(false);
     const [locationSaved, setLocationSaved] = useState(false);
+    const [savingProfile, setSavingProfile] = useState(false);
 
     useEffect(() => {
         if (!loading) {
@@ -151,6 +157,9 @@ function OnboardingPage() {
                 setPreferredCity(preferred.city || '');
                 setPreferredRemoteOnly(Boolean(preferred.remoteOnly));
             }
+            if (typeof window !== 'undefined') {
+                window.localStorage.removeItem('applymate_onboarding_profile_draft');
+            }
             setStep(2);
         } catch (err) {
             if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
@@ -164,25 +173,36 @@ function OnboardingPage() {
         }
     };
 
+    const handleSaveFullProfile = async (payload) => {
+        setSavingProfile(true);
+        setError('');
+        try {
+            const preferredLocation = {
+                country: preferredCountry,
+                city: preferredCity,
+                remoteOnly: preferredRemoteOnly
+            };
+            const res = await updateCandidateProfile({ ...payload, preferredLocation });
+            setAnalysis((prev) => ({
+                ...(prev || {}),
+                candidateProfile: res?.data?.candidateProfile || res?.profile || payload
+            }));
+            setStep(3);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not save your profile.');
+        } finally {
+            setSavingProfile(false);
+        }
+    };
+
     const profile = analysis?.candidateProfile;
     const missingFields = analysis?.missingFields ?? profile?.missingFields ?? [];
-    const missingSet = new Set(missingFields);
 
     const timelineSteps = [
         { label: 'Upload', status: step > 1 ? 'done' : 'current' },
         { label: 'Review', status: step > 2 ? 'done' : step === 2 ? 'current' : 'pending' },
         { label: 'Ready', status: step === 3 ? 'current' : 'pending' }
     ];
-
-    const renderField = (label, key, value) => {
-        const isMissing = missingSet.has(key) || !value;
-        return (
-            <div className={`review-field${isMissing ? ' is-missing' : ''}`} key={key}>
-                <span className="review-label">{label}</span>
-                <span className="review-value">{value || 'Missing — add later'}</span>
-            </div>
-        );
-    };
 
     return (
         <main className="applymate-page">
@@ -263,123 +283,64 @@ function OnboardingPage() {
                 )}
 
                 {step === 2 && profile && (
-                    <section className="surface-card" aria-label="Review profile">
-                        <h2>Step 2 — Review extracted profile</h2>
+                    <section className="surface-card stack-form" aria-label="Review profile">
+                        <h2>Step 2 — Review & edit your profile</h2>
                         {missingFields.length > 0 && (
                             <div className="warning-banner">
-                                <strong>Missing fields:</strong> {missingFields.join(', ')} — you can add these later.
+                                <strong>Missing fields:</strong> {missingFields.join(', ')} — you can add these below.
                             </div>
                         )}
-
-                        <p className="section-label">PERSONAL</p>
-                        <div className="review-grid">
-                            {renderField('Full Name', 'personalInfo.fullName', profile.personalInfo?.fullName)}
-                            {renderField('Email', 'personalInfo.email', profile.personalInfo?.email)}
-                            {renderField('Phone', 'personalInfo.phone', profile.personalInfo?.phone)}
-                            {renderField('Location', 'personalInfo.location', profile.personalInfo?.location)}
-                        </div>
 
                         <div className="review-section">
                             <p className="section-label">PREFERRED LOCATION</p>
-                            <form onSubmit={handleSavePreferredLocation} className="stack-form">
-                                <div className="review-grid">
-                                    <label className="form-field">
-                                        <span>Country</span>
-                                        <input
-                                            value={preferredCountry}
-                                            onChange={(e) => setPreferredCountry(e.target.value)}
-                                            placeholder="Country"
-                                        />
-                                    </label>
-                                    <label className="form-field">
-                                        <span>City</span>
-                                        <input
-                                            value={preferredCity}
-                                            onChange={(e) => setPreferredCity(e.target.value)}
-                                            placeholder="City"
-                                        />
-                                    </label>
-                                </div>
-                                <label className="badge-row" style={{ cursor: 'pointer' }}>
+                            <div className="review-grid">
+                                <label className="form-field">
+                                    <span>Country</span>
                                     <input
-                                        type="checkbox"
-                                        checked={preferredRemoteOnly}
-                                        onChange={(e) => setPreferredRemoteOnly(e.target.checked)}
+                                        value={preferredCountry}
+                                        onChange={(e) => setPreferredCountry(e.target.value)}
+                                        placeholder="Country"
                                     />
-                                    <span>Only remote jobs</span>
                                 </label>
-                                <div className="action-row">
-                                    <button type="submit" className="button primary-button">Save</button>
-                                    {locationSaved && <span className="good-text" role="status">Saved</span>}
-                                </div>
-                            </form>
-                        </div>
-
-                        {profile.summary && (
-                            <div className="review-section">
-                                <p className="section-label">SUMMARY</p>
-                                <p>{profile.summary}</p>
+                                <label className="form-field">
+                                    <span>City</span>
+                                    <input
+                                        value={preferredCity}
+                                        onChange={(e) => setPreferredCity(e.target.value)}
+                                        placeholder="City"
+                                    />
+                                </label>
                             </div>
-                        )}
-
-                        <div className="review-section">
-                            <p className="section-label">SKILLS</p>
-                            <div className="chip-list">
-                                {[
-                                    ...(profile.skills?.technical || []),
-                                    ...(profile.skills?.tools || []),
-                                    ...(profile.skills?.soft || []),
-                                    ...(profile.skills?.languages || [])
-                                ].map((skill) => (
-                                    <span className="chip" key={skill}>{skill}</span>
-                                ))}
+                            <label className="badge-row" style={{ cursor: 'pointer', marginTop: '0.5rem' }}>
+                                <input
+                                    type="checkbox"
+                                    checked={preferredRemoteOnly}
+                                    onChange={(e) => setPreferredRemoteOnly(e.target.checked)}
+                                />
+                                <span>Only remote jobs</span>
+                            </label>
+                            <div className="action-row" style={{ marginTop: '0.5rem' }}>
+                                <button type="button" className="button secondary-button" onClick={handleSavePreferredLocation}>
+                                    Save preferred location
+                                </button>
+                                {locationSaved && <span className="good-text" role="status">Saved</span>}
                             </div>
                         </div>
 
-                        <div className="review-section">
-                            <p className="section-label">EXPERIENCE ({profile.experience?.length ?? 0})</p>
-                            {(profile.experience || []).map((exp, idx) => (
-                                <p key={`${exp.company}-${idx}`}>
-                                    <strong>{exp.role}</strong> — {exp.company}
-                                </p>
-                            ))}
-                        </div>
+                        {error && <p className="error-text" role="alert">{error}</p>}
 
-                        <div className="review-section">
-                            <p className="section-label">EDUCATION ({profile.education?.length ?? 0})</p>
-                            {(profile.education || []).map((edu, idx) => (
-                                <p key={`${edu.institution}-${idx}`}>
-                                    <strong>{edu.degree}</strong> — {edu.institution}
-                                </p>
-                            ))}
-                        </div>
-
-                        <div className="review-section">
-                            <p className="section-label">PROJECTS ({profile.projects?.length ?? 0})</p>
-                            {(profile.projects || []).map((proj, idx) => (
-                                <p key={`${proj.name}-${idx}`}><strong>{proj.name}</strong></p>
-                            ))}
-                        </div>
-
-                        <div className="review-section">
-                            <p className="section-label">CERTIFICATIONS ({profile.certifications?.length ?? 0})</p>
-                            {(profile.certifications || []).length > 0 ? (
-                                <div className="chip-list">
-                                    {profile.certifications.map((c) => <span className="chip" key={c}>{c}</span>)}
-                                </div>
-                            ) : (
-                                <p className="muted-text">None listed</p>
-                            )}
-                        </div>
-
-                        <div className="action-row">
-                            <button className="button secondary-button" type="button" onClick={() => setStep(1)}>
-                                Re-upload
-                            </button>
-                            <button className="button primary-button" type="button" onClick={() => setStep(3)}>
-                                Looks good — continue
-                            </button>
-                        </div>
+                        <ProfileBuilderForm
+                            initialProfile={profile}
+                            onSave={handleSaveFullProfile}
+                            saving={savingProfile}
+                            submitLabel="Save profile & continue"
+                            storageKey="applymate_onboarding_profile_draft"
+                            secondaryAction={
+                                <button className="button secondary-button" type="button" onClick={() => setStep(1)}>
+                                    Re-upload
+                                </button>
+                            }
+                        />
                     </section>
                 )}
 

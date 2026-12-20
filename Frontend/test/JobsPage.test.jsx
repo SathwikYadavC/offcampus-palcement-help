@@ -4,6 +4,7 @@ import { render, screen, waitFor, cleanup, fireEvent, within } from '@testing-li
 import { MemoryRouter } from 'react-router';
 import JobsPage from '../src/features/jobs/pages/JobsPage.jsx';
 import * as jobsApi from '../src/features/jobs/services/jobs.api.js';
+import * as jobFinderApi from '../src/features/job-finder/services/jobFinder.api.js';
 import * as matchingApi from '../src/features/matching/services/matching.api.js';
 import * as resumeIntelligenceApi from '../src/features/resume-intelligence/services/resumeIntelligence.api.js';
 import * as appliedJobsApi from '../src/features/applications/services/appliedJobs.api.js';
@@ -12,6 +13,10 @@ import * as resumesApi from '../src/features/resumes/services/resumes.api.js';
 vi.mock('../src/features/jobs/services/jobs.api.js', () => ({
     listJobs: vi.fn(),
     discoverJobs: vi.fn()
+}));
+
+vi.mock('../src/features/job-finder/services/jobFinder.api.js', () => ({
+    findJobLinks: vi.fn()
 }));
 
 vi.mock('../src/features/matching/services/matching.api.js', () => ({
@@ -232,13 +237,18 @@ describe('JobsPage', () => {
         expect(extLink.getAttribute('href')).toBe('https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/1');
     });
 
-    it('triggers Discover Jobs -> runMatching -> re-fetch and displays summary', async () => {
+    it('Find jobs for my profile button exists and calls findJobLinks -> discover -> match', async () => {
         jobsApi.listJobs.mockResolvedValue({ jobs: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } });
         matchingApi.listMatches.mockResolvedValue({ matches: [] });
+        jobFinderApi.findJobLinks.mockResolvedValue({
+            jobs: [
+                { title: 'Backend Dev', company: 'Flipkart', location: 'Bengaluru', url: 'https://careers.flipkart.com/1', source: 'flipkart' }
+            ]
+        });
         jobsApi.discoverJobs.mockResolvedValue({
-            listings: [{ _id: 'j1', source: { name: 'Remotive', url: 'https://remotive.com/api/remote-jobs' } }, { _id: 'j2', source: { name: 'Remotive', url: 'https://remotive.com/api/remote-jobs' } }],
+            listings: [{ _id: 'j1', source: { name: 'flipkart', url: 'https://careers.flipkart.com/1' } }],
             errors: [],
-            persisted: 2
+            persisted: 1
         });
         matchingApi.runMatching.mockResolvedValue({ matches: [{ _id: 'm1' }], summary: { matched: 1 } });
 
@@ -252,19 +262,23 @@ describe('JobsPage', () => {
             expect(screen.getByRole('heading', { name: 'No jobs discovered yet' })).toBeTruthy();
         });
 
-        fireEvent.click(screen.getAllByRole('button', { name: 'Discover Jobs' })[0]);
+        expect(screen.queryByRole('button', { name: 'Discover Jobs' })).toBeNull();
+        fireEvent.click(screen.getAllByRole('button', { name: 'Find jobs for my profile' })[0]);
 
         await waitFor(() => {
-            expect(jobsApi.discoverJobs).toHaveBeenCalledTimes(1);
+            expect(jobFinderApi.findJobLinks).toHaveBeenCalledTimes(1);
+            expect(jobsApi.discoverJobs).toHaveBeenCalledWith({
+                sources: [{ type: 'url', url: 'https://careers.flipkart.com/1' }]
+            });
             expect(matchingApi.runMatching).toHaveBeenCalledTimes(1);
             expect(jobsApi.listJobs).toHaveBeenCalledTimes(2);
             expect(matchingApi.listMatches).toHaveBeenCalledTimes(2);
         });
 
-        expect(screen.getByRole('status').textContent).toContain('Discovered 2 jobs (0 failed sources). Matched 1 jobs.');
+        expect(screen.getByRole('status').textContent).toContain('Found 1 jobs and matched 1.');
     });
 
-    it('renders match tier badges, missing skills, and sorts by score descending', async () => {
+    it('filters below 70% threshold by default, shows 100% required-skill or >=70% jobs, and reveals hidden on Show all', async () => {
         jobsApi.listJobs.mockResolvedValue({
             jobs: [
                 {
@@ -305,7 +319,7 @@ describe('JobsPage', () => {
         matchingApi.listMatches.mockResolvedValue({
             matches: [
                 { _id: 'm_weak', jobId: 'job_weak', score: 15, missingSkills: { required: ['Rust'] } },
-                { _id: 'm_good', jobId: 'job_good', score: 60, missingSkills: { required: ['Kubernetes', 'AWS'] } },
+                { _id: 'm_good', jobId: 'job_good', score: 75, missingSkills: { required: ['Kubernetes', 'AWS'] } },
                 { _id: 'm_low', jobId: 'job_low', score: 35, missingSkills: { required: [] } }
             ]
         });
@@ -318,11 +332,30 @@ describe('JobsPage', () => {
         );
 
         await waitFor(() => {
-            expect(screen.getByText('60% match')).toBeTruthy();
+            expect(screen.getByText('75% match')).toBeTruthy();
         });
 
-        expect(screen.getByText('60% match').getAttribute('data-match-tier')).toBe('good');
+        // job_good (>=70 even with missing required) and job_low (missing.length === 0) are shown;
+        // job_weak and job_unscored are hidden by default.
+        expect(screen.getByText('Role Good')).toBeTruthy();
+        expect(screen.getByText('Role Low')).toBeTruthy();
+        expect(screen.queryByText('Role Weak')).toBeNull();
+        expect(screen.queryByText('Role Unscored')).toBeNull();
+        expect(screen.getByText('2 jobs hidden below 70% match.')).toBeTruthy();
+
+        expect(screen.getByText('75% match').getAttribute('data-match-tier')).toBe('good');
         expect(screen.getByText('35% match').getAttribute('data-match-tier')).toBe('low');
+
+        expect(screen.getAllByRole('link', { name: 'Open job' })[0].getAttribute('href')).toBe('https://boards.greenhouse.io/good/1');
+
+        // Reveal hidden jobs via Show all
+        fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+
+        await waitFor(() => {
+            expect(screen.getByText('Role Weak')).toBeTruthy();
+            expect(screen.getByText('Role Unscored')).toBeTruthy();
+        });
+
         expect(screen.getByText('15% match').getAttribute('data-match-tier')).toBe('weak');
         expect(screen.getByText('Not scored').getAttribute('data-match-tier')).toBe('unscored');
 
@@ -331,8 +364,6 @@ describe('JobsPage', () => {
         expect(screen.getByText('Kubernetes')).toBeTruthy();
         expect(screen.getByText('AWS')).toBeTruthy();
         expect(screen.getByText('No missing required skills')).toBeTruthy();
-
-        expect(screen.getAllByRole('link', { name: 'Open job' })[0].getAttribute('href')).toBe('https://boards.greenhouse.io/good/1');
 
         const jobsSection = screen.getByLabelText('Discovered jobs');
         const headings = within(jobsSection).getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
@@ -381,6 +412,11 @@ describe('JobsPage', () => {
                 <JobsPage />
             </MemoryRouter>
         );
+
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: 'Show all' })).toBeTruthy();
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
 
         await waitFor(() => {
             expect(screen.getByText('Node Developer')).toBeTruthy();

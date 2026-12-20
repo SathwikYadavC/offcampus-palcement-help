@@ -49,12 +49,19 @@ function buildContactFromProfile(profile) {
  */
 function buildOptimizationPrompt(profile, job, match = null) {
     const structuredProfile = {
+        personalInfo: buildContactFromProfile(profile),
         summary: profile?.summary || null,
+        professionalDetails: profile?.professionalDetails || null,
         skills: profile?.skills || { technical: [], soft: [], tools: [], languages: [] },
+        skillDetails: profile?.skillDetails || [],
         experience: profile?.experience || [],
         education: profile?.education || [],
         projects: profile?.projects || [],
-        certifications: profile?.certifications || []
+        certifications: profile?.certifications || [],
+        certificationDetails: profile?.certificationDetails || [],
+        achievements: profile?.achievements || [],
+        additionalInfo: profile?.additionalInfo || null,
+        targetJobProfiles: profile?.targetJobProfiles || []
     };
 
     const structuredJob = {
@@ -75,7 +82,23 @@ function buildOptimizationPrompt(profile, job, match = null) {
         : null;
 
     return `You are the Resume Optimization Agent for ApplyMate AI.
-Rewrite the candidate's summary and the descriptions of existing experience entries to align with the job's required skills. You may reorder skills and experience by relevance. You may NOT add skills, employers, dates, degrees, certifications, or projects that are not in the provided candidate profile. Every skill, company, role, date, degree, institution, project name, and certification you output must appear verbatim in the provided candidate profile.
+You are tailoring the candidate's resume for a specific job using their complete verified profile. Return a JSON object with these sections:
+
+- summary: 2-3 sentences (<= 60 words). Rewrite using verified summary/professionalDetails to align with the job's required skills and targetJobProfiles preferences.
+- skills: { technical, soft, tools, languages }. Reorder each array by relevance to the job. Every skill MUST appear verbatim in the candidate profile's corresponding skill category (technical may also draw from frameworks/libraries/databases/cloudPlatforms; tools may also draw from devopsTools/testingTools/software) — do not add unverified skills.
+- experience: array of { company, role, startDate, endDate, description, highlights }.
+  * Keep every relevant entry from the profile. Do not add or remove companies, roles, or dates.
+  * Use each entry's detailedDescription, responsibilities, achievements, technologies, tools, and quantifiableResults from the profile to write description (1-2 sentences) and highlights (2-5 bullet points per role, starting with a strong action verb).
+  * Never invent metrics, outcomes, or responsibilities not supported by the profile.
+- projects: array of { name, description, technologies, url }. Select the most relevant projects for this job based on required/preferred skills. Use overview, personalImplementation, architecture, keyFeatures, and results to craft a strong description. Do not add technologies not in the profile's project.
+- education: array of { institution, degree, fieldOfStudy, startYear, graduationYear, grade }. Keep exactly as in the profile.
+- certifications: array of strings. Keep as in profile (from certifications or certificationDetails).
+- achievements: array of short one-line statements (max 4). Only include achievements that appear in the candidate profile — sources: profile achievements, experience highlights/achievements/quantifiableResults, project descriptions/results, certifications, additionalInfo.awards, or summary. If the profile has no achievements to draw from, return an empty array.
+
+RULES:
+- ONE PAGE. The resume must fit on a single A4 page. Prefer 2-3 bullets per role, concise summary, tight skills lines. Do not pad.
+- ATS-friendly: plain text, no tables, no graphics, no icons. Standard section headings.
+- Do not fabricate metrics, dates, employers, skills, technologies, certifications, or achievements. Every factual claim must appear in the candidate profile.
 
 Candidate Profile (only source of truth):
 ${JSON.stringify(structuredProfile, null, 2)}
@@ -114,12 +137,21 @@ function checkFactualConsistency(tailoredResume, profile, job = null) {
     // 2. Skills subset check per category
     const categories = ['technical', 'soft', 'tools', 'languages'];
     const sourceSkills = profile?.skills || {};
+    const extraCategoryMap = {
+        technical: ['frameworks', 'libraries', 'databases', 'cloudPlatforms', 'domainSpecific'],
+        tools: ['devopsTools', 'testingTools', 'software'],
+        soft: [],
+        languages: []
+    };
     const sanitizedSkills = {};
     for (const cat of categories) {
         const allowedMap = new Map();
-        for (const s of sourceSkills[cat] || []) {
-            const k = normText(s);
-            if (k) allowedMap.set(k, s);
+        const catSources = [cat, ...(extraCategoryMap[cat] || [])];
+        for (const srcCat of catSources) {
+            for (const s of sourceSkills[srcCat] || []) {
+                const k = normText(s);
+                if (k) allowedMap.set(k, s);
+            }
         }
         const incoming = Array.isArray(safe.skills?.[cat]) ? safe.skills[cat] : [];
         const kept = [];
@@ -217,7 +249,9 @@ function checkFactualConsistency(tailoredResume, profile, job = null) {
             removed.push(`Fabricated project removed: ${proj?.name || 'Unknown'}`);
             continue;
         }
-        const allowedTech = new Map((src.technologies || []).map((t) => [normText(t), t]));
+        const allowedTech = new Map(
+            [...(src.technologies || []), ...(src.tools || [])].map((t) => [normText(t), t])
+        );
         const keptTech = [];
         for (const t of Array.isArray(proj.technologies) ? proj.technologies : []) {
             const k = normText(t);
@@ -238,8 +272,13 @@ function checkFactualConsistency(tailoredResume, profile, job = null) {
     }
     safe.projects = keptProjects;
 
-    // 6. Certifications: name must match profile.certifications
-    const sourceCerts = Array.isArray(profile?.certifications) ? profile.certifications : [];
+    // 6. Certifications: name must match profile.certifications or profile.certificationDetails
+    const sourceCerts = [
+        ...(Array.isArray(profile?.certifications) ? profile.certifications : []),
+        ...(Array.isArray(profile?.certificationDetails)
+            ? profile.certificationDetails.map((c) => c?.name).filter(Boolean)
+            : [])
+    ];
     const allowedCerts = new Map(sourceCerts.map((c) => [normText(c), c]));
     const keptCerts = [];
     for (const cert of Array.isArray(safe.certifications) ? safe.certifications : []) {
@@ -252,6 +291,47 @@ function checkFactualConsistency(tailoredResume, profile, job = null) {
         }
     }
     safe.certifications = keptCerts;
+
+    // 7. Achievements: must be a substring of profile summary, experience descriptions/highlights/achievements/results, project descriptions/results, certifications, structured achievements, or awards
+    const sourceAchievements = Array.isArray(profile?.achievements) ? profile.achievements : [];
+    const sourceAwards = Array.isArray(profile?.additionalInfo?.awards) ? profile.additionalInfo.awards : [];
+    const achievementCorpusParts = [
+        profile?.summary || '',
+        profile?.professionalDetails?.background || '',
+        ...(Array.isArray(profile?.professionalDetails?.careerAchievements)
+            ? profile.professionalDetails.careerAchievements
+            : []),
+        ...sourceExp.flatMap((e) => [
+            ...(Array.isArray(e?.description) ? e.description : [e?.description || '']),
+            e?.detailedDescription || '',
+            ...(Array.isArray(e?.responsibilities) ? e.responsibilities : []),
+            ...(Array.isArray(e?.highlights) ? e.highlights : []),
+            ...(Array.isArray(e?.achievements) ? e.achievements : []),
+            ...(Array.isArray(e?.quantifiableResults) ? e.quantifiableResults : [])
+        ]),
+        ...sourceProjects.flatMap((p) => [
+            p?.description || '',
+            p?.overview || '',
+            p?.personalImplementation || '',
+            p?.results || ''
+        ]),
+        ...sourceCerts.map((c) => (typeof c === 'string' ? c : c?.name || '')),
+        ...sourceAchievements.flatMap((a) => [a?.title || '', a?.description || '', a?.metrics || '']),
+        ...sourceAwards
+    ];
+    const achievementCorpus = normText(achievementCorpusParts.join(' '));
+    const keptAchievements = [];
+    for (const ach of Array.isArray(safe.achievements) ? safe.achievements : []) {
+        const text = typeof ach === 'string' ? ach.trim() : '';
+        const k = normText(text);
+        if (!k) continue;
+        if (achievementCorpus && achievementCorpus.includes(k)) {
+            keptAchievements.push(text);
+        } else {
+            removed.push(`Unverified achievement removed: ${text.slice(0, 80)}`);
+        }
+    }
+    safe.achievements = keptAchievements;
 
     safe.removedContent = removed;
     return { sanitized: safe, removed };
@@ -327,6 +407,7 @@ async function optimizeResume(profile, job, match = null, aiClient = null) {
         education: parsedDraft.education,
         projects: parsedDraft.projects,
         certifications: parsedDraft.certifications,
+        achievements: parsedDraft.achievements,
         metadata: {
             generatedAt: new Date().toISOString(),
             optimizationVersion: OPTIMIZATION_VERSION,
@@ -431,7 +512,7 @@ async function renderHtmlToPdf(html, { puppeteerLib = puppeteer } = {}) {
         await page.setContent(html, { waitUntil: 'networkidle0' });
         return await page.pdf({
             format: 'A4',
-            margin: { top: '20mm', bottom: '20mm', left: '15mm', right: '15mm' }
+            margin: { top: '12mm', bottom: '12mm', left: '14mm', right: '14mm' }
         });
     } catch (error) {
         if (error instanceof ResumeOptimizationError) {
@@ -449,30 +530,153 @@ async function renderHtmlToPdf(html, { puppeteerLib = puppeteer } = {}) {
     }
 }
 
+async function countPdfPages(pdfBuffer) {
+    try {
+        const { PDFParse } = require('pdf-parse');
+        if (typeof PDFParse === 'function') {
+            const parser = new PDFParse({ data: pdfBuffer });
+            const info = await parser.getInfo();
+            if (typeof parser.destroy === 'function') {
+                await parser.destroy().catch(() => {});
+            }
+            const pages = Number(info?.total ?? info?.numpages);
+            if (Number.isFinite(pages) && pages > 0) {
+                return pages;
+            }
+        }
+    } catch {
+        // Fallback to deterministic byte scan below
+    }
+    const matches = pdfBuffer.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g);
+    return matches ? matches.length : 1;
+}
+
+function getLeastRecentExpIndex(experience) {
+    if (!Array.isArray(experience) || experience.length === 0) return -1;
+    let oldestIdx = 0;
+    let oldestScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < experience.length; i += 1) {
+        const rawEnd = experience[i]?.endDate;
+        if (!rawEnd || String(rawEnd).trim().toLowerCase() === 'present') {
+            continue;
+        }
+        const parsed = Date.parse(String(rawEnd));
+        const score = Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER - i : parsed;
+        if (score < oldestScore) {
+            oldestScore = score;
+            oldestIdx = i;
+        }
+    }
+    return oldestIdx;
+}
+
+function cloneWithExperience(tailoredResume, experienceTransform) {
+    const baseExp = Array.isArray(tailoredResume?.experience) ? tailoredResume.experience : [];
+    const clonedExp = baseExp.map((e) => ({
+        ...e,
+        highlights: Array.isArray(e.highlights) ? [...e.highlights] : []
+    }));
+    experienceTransform(clonedExp);
+    return {
+        ...tailoredResume,
+        experience: clonedExp
+    };
+}
+
 /**
  * TailoredResume JSON -> buildResumeHtml (pure) -> HTML -> Puppeteer -> PDF.
- * No LLM call anywhere in this path. The PDF content is a deterministic
- * function of TailoredResume JSON.
+ * Applies a bounded (max 5 attempts) deterministic one-page reduction loop.
+ * No LLM call anywhere in this path.
  */
 async function renderTailoredResumePdf(
     tailoredResume,
-    { htmlToPdfFn = null, puppeteerLib = puppeteer } = {}
+    {
+        htmlToPdfFn = null,
+        puppeteerLib = puppeteer,
+        buildHtmlFn = buildResumeHtml,
+        pageCountFn = null
+    } = {}
 ) {
-    const html = buildResumeHtml(tailoredResume);
-    const pdfBuffer = htmlToPdfFn
-        ? await htmlToPdfFn(html)
-        : await renderHtmlToPdf(html, { puppeteerLib });
+    const renderBuffer = async (doc, cssOpts) => {
+        const html = buildHtmlFn(doc, cssOpts);
+        const buf = htmlToPdfFn
+            ? await htmlToPdfFn(html)
+            : await renderHtmlToPdf(html, { puppeteerLib });
+        if (!Buffer.isBuffer(buf) || buf.length === 0) {
+            throw new ResumeOptimizationError('PDF renderer returned an empty buffer.', 502, 'EMPTY_PDF');
+        }
+        if (buf.length > MAX_PDF_BYTES) {
+            throw new ResumeOptimizationError('Generated PDF exceeds 10 MB size limit.', 413, 'PDF_TOO_LARGE');
+        }
+        return buf;
+    };
 
-    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) {
-        throw new ResumeOptimizationError('PDF renderer returned an empty buffer.', 502, 'EMPTY_PDF');
-    }
-    if (pdfBuffer.length > MAX_PDF_BYTES) {
-        throw new ResumeOptimizationError('Generated PDF exceeds 10 MB size limit.', 413, 'PDF_TOO_LARGE');
+    const getPages = async (buf) => {
+        if (pageCountFn) {
+            const res = await pageCountFn(buf);
+            if (typeof res === 'number') return res;
+            return Number(res?.numpages ?? res?.total ?? 1);
+        }
+        return countPdfPages(buf);
+    };
+
+    const oldestIdx = getLeastRecentExpIndex(tailoredResume?.experience);
+    const attempts = [
+        {
+            doc: cloneWithExperience(tailoredResume, () => {}),
+            css: { fontSizePt: 10.5, lineHeight: 1.35 }
+        },
+        {
+            doc: cloneWithExperience(tailoredResume, (exp) => {
+                if (oldestIdx >= 0 && exp[oldestIdx]) {
+                    exp[oldestIdx].highlights = exp[oldestIdx].highlights.slice(0, 3);
+                }
+            }),
+            css: { fontSizePt: 10.5, lineHeight: 1.35 }
+        },
+        {
+            doc: cloneWithExperience(tailoredResume, (exp) => {
+                for (const e of exp) {
+                    e.highlights = e.highlights.slice(0, 2);
+                }
+            }),
+            css: { fontSizePt: 10.5, lineHeight: 1.35 }
+        },
+        {
+            doc: cloneWithExperience(tailoredResume, (exp) => {
+                for (const e of exp) {
+                    e.highlights = e.highlights.slice(0, 2);
+                }
+            }),
+            css: { fontSizePt: 10, lineHeight: 1.3 }
+        },
+        {
+            doc: cloneWithExperience(tailoredResume, (exp) => {
+                for (const e of exp) {
+                    e.highlights = e.highlights.slice(0, 2);
+                }
+                if (oldestIdx >= 0 && exp[oldestIdx]) {
+                    exp[oldestIdx].highlights = exp[oldestIdx].highlights.slice(0, 1);
+                }
+            }),
+            css: { fontSizePt: 9.5, lineHeight: 1.25 }
+        }
+    ];
+
+    let lastBuffer = null;
+    for (let i = 0; i < attempts.length; i += 1) {
+        const { doc, css } = attempts[i];
+        lastBuffer = await renderBuffer(doc, css);
+        const pages = await getPages(lastBuffer);
+        if (pages <= 1) {
+            return { buffer: lastBuffer, bytes: lastBuffer.length };
+        }
     }
 
+    console.warn('Resume exceeded one page after max reduction attempts');
     return {
-        buffer: pdfBuffer,
-        bytes: pdfBuffer.length
+        buffer: lastBuffer,
+        bytes: lastBuffer.length
     };
 }
 

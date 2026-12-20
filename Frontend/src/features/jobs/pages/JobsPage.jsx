@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { discoverJobs, listJobs } from '../services/jobs.api.js';
+import { findJobLinks } from '../../job-finder/services/jobFinder.api.js';
 import { listMatches, runMatching } from '../../matching/services/matching.api.js';
 import { getCandidateProfile } from '../../resume-intelligence/services/resumeIntelligence.api.js';
 import { listAppliedJobs, markJobApplied } from '../../applications/services/appliedJobs.api.js';
@@ -9,12 +10,13 @@ import ProgressCard from '../../../components/ProgressCard.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import SkeletonCard from '../../../components/SkeletonCard.jsx';
 import EmptyState from '../../../components/EmptyState.jsx';
-import { IconCheck, IconExternalLink, IconRefresh, IconSearch, IconX } from '../../../components/icons.jsx';
+import { IconCheck, IconExternalLink, IconSearch, IconX } from '../../../components/icons.jsx';
 import {
     JOB_SKILLS_SOURCE_LABELS,
     MATCH_TIER_LABELS,
     SKILLS_EXTRACTION_SOURCE_LABELS,
     LOCATION_FILTER_LABELS,
+    THRESHOLD_LABELS,
     getLabel
 } from '../../shared/labels.js';
 
@@ -35,7 +37,7 @@ function getMatchTier(match) {
             tooltip: getLabel(MATCH_TIER_LABELS, 'unscored')
         };
     }
-    if (match.score >= 40) {
+    if (match.score >= 70) {
         return {
             tier: 'good',
             className: 'chip badge-green',
@@ -43,7 +45,15 @@ function getMatchTier(match) {
             tooltip: getLabel(MATCH_TIER_LABELS, 'good')
         };
     }
-    if (match.score >= 30) {
+    if (match.score >= 40) {
+        return {
+            tier: 'moderate',
+            className: 'chip badge-amber',
+            label: `${match.score}% match`,
+            tooltip: getLabel(MATCH_TIER_LABELS, 'moderate')
+        };
+    }
+    if (match.score >= 20) {
         return {
             tier: 'low',
             className: 'chip badge-amber',
@@ -57,6 +67,14 @@ function getMatchTier(match) {
         label: `${match.score}% match`,
         tooltip: getLabel(MATCH_TIER_LABELS, 'weak')
     };
+}
+
+export function meetsMatchThreshold(_job, match) {
+    if (!match) return false;
+    if (match.score >= 70) return true;
+    const missing = match.missingSkills?.required ?? [];
+    if (missing.length === 0) return true;
+    return false;
 }
 
 function deriveSourceLabel(source) {
@@ -76,15 +94,14 @@ function JobsPage() {
     const [matches, setMatches] = useState([]);
     const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
     const [loading, setLoading] = useState(true);
-    const [discovering, setDiscovering] = useState(false);
-    const [discoveryPhase, setDiscoveryPhase] = useState('');
+    const [findingJobs, setFindingJobs] = useState(false);
+    const [finderPhase, setFinderPhase] = useState('');
     const [matchingTotal, setMatchingTotal] = useState(0);
-    const [discoveryErrors, setDiscoveryErrors] = useState([]);
     const [scoringJobId, setScoringJobId] = useState('');
-    const [hasDiscovered, setHasDiscovered] = useState(false);
-    const [discoverySummary, setDiscoverySummary] = useState(null);
+    const [hasSearched, setHasSearched] = useState(false);
+    const [finderSummary, setFinderSummary] = useState(null);
     const [tierFilter, setTierFilter] = useState('all');
-    const [sourceFilter, setSourceFilter] = useState('all');
+    const [showAllJobs, setShowAllJobs] = useState(false);
     const [sortBy, setSortBy] = useState('best');
     const [error, setError] = useState('');
     const [preferredLocation, setPreferredLocation] = useState(null);
@@ -135,52 +152,49 @@ function JobsPage() {
         [matches]
     );
 
-    const sourceSummary = useMemo(() => {
-        const map = new Map();
-        for (const job of jobs) {
-            const name = deriveSourceLabel(job.source);
-            const prev = map.get(name) || { name, count: 0, error: false };
-            prev.count += 1;
-            map.set(name, prev);
-        }
-        for (const err of discoveryErrors) {
-            const name = deriveSourceLabel({ url: err?.sourceUrl, name: err?.sourceType });
-            if (!map.has(name)) {
-                map.set(name, { name, count: 0, error: true });
+    const filteredBeforeThreshold = useMemo(() => {
+        return jobs.filter((job) => {
+            const match = matchByJobId.get(String(job._id));
+            const tier = getMatchTier(match).tier;
+            if (tierFilter !== 'all' && tier !== tierFilter) return false;
+            if (locationFilter === 'remote' && !job.location?.remote) return false;
+            if (locationFilter === 'profile' && preferredLocation) {
+                const jobLocation = [job.location?.city, job.location?.country]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                const preferred = [preferredLocation.city, preferredLocation.country]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (preferred && !jobLocation.includes(preferredLocation.city?.toLowerCase()) &&
+                    !jobLocation.includes(preferredLocation.country?.toLowerCase())) return false;
             }
-        }
-        return Array.from(map.values());
-    }, [jobs, discoveryErrors]);
+            if (locationFilter === 'custom' && customLocation.trim()) {
+                const haystack = [
+                    job.location?.city,
+                    job.location?.region,
+                    job.location?.country
+                ].filter(Boolean).join(' ').toLowerCase();
+                if (!haystack.includes(customLocation.trim().toLowerCase())) return false;
+            }
+            return true;
+        });
+    }, [jobs, matchByJobId, tierFilter, preferredLocation, locationFilter, customLocation]);
+
+    const hiddenBelowThresholdCount = useMemo(() => {
+        return filteredBeforeThreshold.filter((job) => {
+            const match = matchByJobId.get(String(job._id));
+            return !meetsMatchThreshold(job, match);
+        }).length;
+    }, [filteredBeforeThreshold, matchByJobId]);
 
     const visibleSortedJobs = useMemo(() => {
-        return jobs
+        return filteredBeforeThreshold
             .filter((job) => {
+                if (showAllJobs) return true;
                 const match = matchByJobId.get(String(job._id));
-                const tier = getMatchTier(match).tier;
-                if (tierFilter !== 'all' && tier !== tierFilter) return false;
-                if (sourceFilter !== 'all' && deriveSourceLabel(job.source) !== sourceFilter) return false;
-                if (locationFilter === 'remote' && !job.location?.remote) return false;
-                if (locationFilter === 'profile' && preferredLocation) {
-                    const jobLocation = [job.location?.city, job.location?.country]
-                        .filter(Boolean)
-                        .join(' ')
-                        .toLowerCase();
-                    const preferred = [preferredLocation.city, preferredLocation.country]
-                        .filter(Boolean)
-                        .join(' ')
-                        .toLowerCase();
-                    if (preferred && !jobLocation.includes(preferredLocation.city?.toLowerCase()) &&
-                        !jobLocation.includes(preferredLocation.country?.toLowerCase())) return false;
-                }
-                if (locationFilter === 'custom' && customLocation.trim()) {
-                    const haystack = [
-                        job.location?.city,
-                        job.location?.region,
-                        job.location?.country
-                    ].filter(Boolean).join(' ').toLowerCase();
-                    if (!haystack.includes(customLocation.trim().toLowerCase())) return false;
-                }
-                return true;
+                return meetsMatchThreshold(job, match);
             })
             .slice()
             .sort((a, b) => {
@@ -195,48 +209,68 @@ function JobsPage() {
                 const scoreB = typeof matchB?.score === 'number' ? matchB.score : -1;
                 return scoreB - scoreA;
             });
-    }, [jobs, matchByJobId, tierFilter, sourceFilter, sortBy, preferredLocation, locationFilter, customLocation]);
+    }, [filteredBeforeThreshold, showAllJobs, matchByJobId, sortBy]);
 
-    const handleDiscover = async () => {
-        setDiscovering(true);
-        setDiscoveryPhase('discovering');
+    const handleFindJobs = async () => {
+        setFindingJobs(true);
+        setFinderPhase('finding');
         setMatchingTotal(0);
-        setDiscoveryErrors([]);
         setError('');
-        setDiscoverySummary(null);
+        setFinderSummary(null);
         try {
-            const discRes = await discoverJobs();
-            const discoveredCount = discRes?.listings?.length ?? 0;
-            const failedList = discRes?.errors || [];
-            const failedCount = failedList.length;
-            setDiscoveryErrors(failedList);
+            const foundRes = await findJobLinks({});
+            const links = Array.isArray(foundRes?.jobs) ? foundRes.jobs : [];
+            setHasSearched(true);
+
+            if (links.length === 0) {
+                setFinderSummary({
+                    isError: false,
+                    text: 'No jobs found for your profile.'
+                });
+                await loadPage(1);
+                return;
+            }
+
+            let failedCount = 0;
+            const discoveredListings = [];
+            for (const link of links) {
+                if (!link?.url) {
+                    failedCount += 1;
+                    continue;
+                }
+                try {
+                    const discRes = await discoverJobs({ sources: [{ type: 'url', url: link.url }] });
+                    const items = Array.isArray(discRes?.listings) ? discRes.listings : [];
+                    if (items.length === 0) {
+                        failedCount += 1;
+                    } else {
+                        discoveredListings.push(...items);
+                    }
+                } catch {
+                    failedCount += 1;
+                }
+            }
 
             let matchedCount = 0;
-            if (discoveredCount > 0 || (discRes?.persisted ?? 0) > 0) {
-                setMatchingTotal(discoveredCount || discRes?.persisted || 0);
-                setDiscoveryPhase('matching');
-                const matchRes = await runMatching({ minScore: 0 });
+            if (discoveredListings.length > 0) {
+                setMatchingTotal(discoveredListings.length);
+                setFinderPhase('matching');
+                const ids = discoveredListings.map((l) => l._id).filter(Boolean);
+                const matchRes = await runMatching(ids.length > 0 ? { jobIds: ids, minScore: 0 } : { minScore: 0 });
                 matchedCount = matchRes?.summary?.matched ?? matchRes?.matches?.length ?? 0;
             }
 
-            setHasDiscovered(true);
-            if (discoveredCount === 0 && failedCount > 0) {
-                setDiscoverySummary({
-                    isError: true,
-                    text: `Discovery failed across ${failedCount} source(s).`
-                });
-            } else {
-                setDiscoverySummary({
-                    isError: false,
-                    text: `Discovered ${discoveredCount} jobs (${failedCount} failed sources). Matched ${matchedCount} jobs.`
-                });
-            }
+            const failedNote = failedCount > 0 ? ` ${failedCount} links could not be fetched.` : '';
+            setFinderSummary({
+                isError: discoveredListings.length === 0 && failedCount > 0,
+                text: `Found ${discoveredListings.length} jobs and matched ${matchedCount}.${failedNote}`
+            });
             await loadPage(1);
         } catch (err) {
-            setError(err.response?.data?.message || 'Job discovery failed.');
+            setError(err.response?.data?.message || 'Could not find jobs for your profile.');
         } finally {
-            setDiscoveryPhase('');
-            setDiscovering(false);
+            setFinderPhase('');
+            setFindingJobs(false);
         }
     };
 
@@ -298,19 +332,19 @@ function JobsPage() {
 
     const clearJobFilters = () => {
         setTierFilter('all');
-        setSourceFilter('all');
         setLocationFilter('all');
         setCustomLocation('');
+        setShowAllJobs(false);
     };
 
-    const discoverBtn = (
+    const findJobsBtn = (
         <button
             type="button"
             className="button primary-button"
-            disabled={discovering}
-            onClick={handleDiscover}
+            disabled={findingJobs}
+            onClick={handleFindJobs}
         >
-            <IconRefresh size={16} /> {discovering ? 'Discovering...' : 'Discover Jobs'}
+            <IconSearch size={16} /> {findingJobs ? 'Finding jobs...' : 'Find jobs for my profile'}
         </button>
     );
 
@@ -321,19 +355,23 @@ function JobsPage() {
                     eyebrow="JOB DISCOVERY"
                     title="Discovered"
                     accent="Opportunities"
-                    subhead="Jobs scored against your profile."
-                    action={discoverBtn}
+                    subhead="Indian jobs matched against your profile."
+                    action={findJobsBtn}
                 />
 
-                {discoveryPhase === 'discovering' && (
+                <p className="muted-text" style={{ marginBottom: '1rem' }}>
+                    {THRESHOLD_LABELS.aiDisclaimer}
+                </p>
+
+                {finderPhase === 'finding' && (
                     <ProgressCard
-                        title="Discovering jobs"
-                        message="Discovering jobs from configured sources..."
+                        title="Finding jobs"
+                        message="Finding jobs for your profile..."
                         pulsing
                     />
                 )}
 
-                {discoveryPhase === 'matching' && (
+                {finderPhase === 'matching' && (
                     <ProgressCard
                         title={`Matching ${matchingTotal} jobs...`}
                         message="AI is scoring each job and generating explanations..."
@@ -341,41 +379,20 @@ function JobsPage() {
                     />
                 )}
 
-                {discoverySummary && (
+                {finderSummary && (
                     <div
-                        className={discoverySummary.isError ? 'warning-banner discovery-banner' : 'surface-card discovery-banner'}
+                        className={finderSummary.isError ? 'warning-banner discovery-banner' : 'surface-card discovery-banner'}
                         role="status"
                     >
-                        <span>{discoverySummary.text}</span>
+                        <span>{finderSummary.text}</span>
                         <button
                             type="button"
                             className="button secondary-button"
-                            onClick={() => setDiscoverySummary(null)}
+                            onClick={() => setFinderSummary(null)}
                         >
                             Dismiss
                         </button>
                     </div>
-                )}
-
-                {!discovering && sourceSummary.length > 0 && (
-                    <details className="surface-card sources-panel" open={discoveryErrors.length > 0}>
-                        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-                            Sources scanned ({sourceSummary.length})
-                        </summary>
-                        <ul className="sources-list" style={{ marginTop: '0.75rem' }}>
-                            {sourceSummary.map((src) => (
-                                <li className="sources-row" key={src.name}>
-                                    <span className="sources-row__name">
-                                        {src.error ? <IconX size={15} /> : <IconCheck size={15} />}
-                                        <strong>{src.name}</strong>
-                                    </span>
-                                    <span className="muted-text">
-                                        {src.error ? 'Source unavailable — try again later' : `${src.count} jobs found`}
-                                    </span>
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
                 )}
 
                 {error && <p className="error-text" role="alert">{error}</p>}
@@ -387,17 +404,23 @@ function JobsPage() {
                         <SkeletonCard lines={3} />
                     </div>
                 ) : jobs.length === 0 ? (
-                    <EmptyState
-                        icon={<IconSearch size={26} />}
-                        title={hasDiscovered ? 'No jobs found' : 'No jobs discovered yet'}
-                        description={
-                            hasDiscovered
-                                ? 'Discovery ran but found no jobs. Try again or check the source configuration.'
-                                : 'No jobs discovered yet. Click Discover Jobs to fetch opportunities.'
-                        }
-                        ctaLabel="Discover Jobs"
-                        onClick={handleDiscover}
-                    />
+                    hasSearched ? (
+                        <EmptyState
+                            icon={<IconSearch size={26} />}
+                            title="No jobs found for your profile"
+                            description="No jobs found for your profile. Try updating your skills or preferred location on the dashboard."
+                            ctaLabel="Update profile"
+                            ctaTo="/dashboard"
+                        />
+                    ) : (
+                        <EmptyState
+                            icon={<IconSearch size={26} />}
+                            title="No jobs discovered yet"
+                            description="Click Find jobs for my profile to discover Indian opportunities tailored to your skills."
+                            ctaLabel="Find jobs for my profile"
+                            onClick={handleFindJobs}
+                        />
+                    )
                 ) : (
                     <div className="jobs-split">
                         <aside className="surface-card jobs-filters" aria-label="Job filters">
@@ -407,6 +430,7 @@ function JobsPage() {
                                     {[
                                         { id: 'all', label: 'All' },
                                         { id: 'good', label: 'Strong' },
+                                        { id: 'moderate', label: 'Moderate' },
                                         { id: 'low', label: 'Low' },
                                         { id: 'weak', label: 'Weak' },
                                         { id: 'unscored', label: 'Unscored' }
@@ -471,33 +495,6 @@ function JobsPage() {
                                     </div>
                                 )}
                             </div>
-
-                            {sourceSummary.length > 1 && (
-                                <div>
-                                    <p className="section-label">SOURCE</p>
-                                    <div className="chip-list">
-                                        <button
-                                            type="button"
-                                            className={`chip${sourceFilter === 'all' ? ' badge-green' : ''}`}
-                                            onClick={() => setSourceFilter('all')}
-                                            style={{ cursor: 'pointer' }}
-                                        >
-                                            All sources
-                                        </button>
-                                        {sourceSummary.map((src) => (
-                                            <button
-                                                key={src.name}
-                                                type="button"
-                                                className={`chip${sourceFilter === src.name ? ' badge-green' : ''}`}
-                                                onClick={() => setSourceFilter(src.name)}
-                                                style={{ cursor: 'pointer' }}
-                                            >
-                                                {src.name}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
                         </aside>
 
                         <div className="jobs-results">
@@ -505,6 +502,20 @@ function JobsPage() {
                                 <span className="muted-text">
                                     Showing {visibleSortedJobs.length} of {jobs.length} jobs
                                 </span>
+                                {hiddenBelowThresholdCount > 0 && (
+                                    <span className="badge-row">
+                                        <span className="muted-text">
+                                            {hiddenBelowThresholdCount} {hiddenBelowThresholdCount === 1 ? 'job' : 'jobs'} hidden below 70% match.
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="button secondary-button"
+                                            onClick={() => setShowAllJobs((prev) => !prev)}
+                                        >
+                                            {showAllJobs ? THRESHOLD_LABELS.hideBelowThreshold : THRESHOLD_LABELS.showAll}
+                                        </button>
+                                    </span>
+                                )}
                                 <label className="badge-row" style={{ fontSize: '0.9rem' }}>
                                     <span className="muted-text">Sort:</span>
                                     <select
@@ -583,6 +594,7 @@ function JobsPage() {
                                                     </div>
                                                 </div>
                                                 <div className="badge-row">
+                                                    {job.source?.name && <span className="chip">{job.source.name}</span>}
                                                     {isClosingSoon && <span className="chip badge-red">Closing soon</span>}
                                                     {job.location?.remote && <span className="chip">Remote</span>}
                                                     {job.employmentType && <span className="chip">{job.employmentType}</span>}

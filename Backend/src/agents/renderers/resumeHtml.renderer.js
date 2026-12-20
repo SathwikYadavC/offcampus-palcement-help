@@ -19,17 +19,17 @@ function renderListItems(items) {
 }
 
 /**
- * Pure deterministic converter: TailoredResume JSON -> self-contained HTML.
+ * Pure deterministic converter: TailoredResume JSON -> self-contained ATS-friendly HTML.
  * All interpolated values are escaped via escapeHtml().
  */
-function buildResumeHtml(tailoredResume) {
+function buildResumeHtml(tailoredResume, { fontSizePt = 10.5, lineHeight = 1.35 } = {}) {
     const c = tailoredResume?.contact || {};
-    const targetRole = tailoredResume?.targetRole || {};
     const skills = tailoredResume?.skills || {};
     const experience = Array.isArray(tailoredResume?.experience) ? tailoredResume.experience : [];
     const projects = Array.isArray(tailoredResume?.projects) ? tailoredResume.projects : [];
     const education = Array.isArray(tailoredResume?.education) ? tailoredResume.education : [];
     const certifications = Array.isArray(tailoredResume?.certifications) ? tailoredResume.certifications : [];
+    const achievements = Array.isArray(tailoredResume?.achievements) ? tailoredResume.achievements : [];
 
     const contactParts = [
         c.email,
@@ -41,8 +41,8 @@ function buildResumeHtml(tailoredResume) {
     const skillGroups = [
         { label: 'Technical', items: skills.technical },
         { label: 'Tools', items: skills.tools },
-        { label: 'Soft Skills', items: skills.soft },
-        { label: 'Languages', items: skills.languages }
+        { label: 'Languages', items: skills.languages },
+        { label: 'Soft', items: skills.soft }
     ].filter((group) => Array.isArray(group.items) && group.items.length > 0);
 
     const summaryHtml = tailoredResume?.summary
@@ -51,49 +51,59 @@ function buildResumeHtml(tailoredResume) {
 
     const skillsHtml = skillGroups.length
         ? `<section><h2>Skills</h2>${skillGroups
-            .map((g) => `<p><strong>${escapeHtml(g.label)}:</strong> ${g.items.map(escapeHtml).join(', ')}</p>`)
+            .map((g) => `<div class="skills-row"><strong>${escapeHtml(g.label)}:</strong> ${g.items.map(escapeHtml).join(', ')}</div>`)
             .join('')}</section>`
         : '';
 
     const experienceHtml = experience.length
         ? `<section><h2>Experience</h2>${experience.map((exp) => {
             const dates = [exp.startDate, exp.endDate || 'Present'].filter(Boolean).map(escapeHtml).join(' – ');
-            const bullets = [...(exp.highlights || []), ...(exp.description || [])].filter(Boolean);
+            const descItems = Array.isArray(exp.description)
+                ? exp.description.filter(Boolean)
+                : (exp.description ? [exp.description] : []);
+            const descHtml = descItems.length ? `<p>${descItems.map(escapeHtml).join(' ')}</p>` : '';
+            const highlights = Array.isArray(exp.highlights) ? exp.highlights.filter(Boolean) : [];
             return `<article class="entry">
-  <div class="entry-header">
-    <strong>${escapeHtml(exp.role)}</strong> — ${escapeHtml(exp.company)}
-    ${dates ? `<span class="dates">${dates}</span>` : ''}
-  </div>
-  ${renderListItems(bullets)}
+  <div class="role-header"><span>${escapeHtml(exp.role)}</span>${dates ? `<span class="role-dates">${dates}</span>` : ''}</div>
+  <div>${escapeHtml(exp.company)}</div>
+  ${descHtml}
+  ${renderListItems(highlights)}
 </article>`;
         }).join('')}</section>`
         : '';
 
     const projectsHtml = projects.length
         ? `<section><h2>Projects</h2>${projects.map((proj) => {
-            const tech = Array.isArray(proj.technologies) && proj.technologies.length
-                ? ` <span class="muted">(${proj.technologies.map(escapeHtml).join(', ')})</span>`
+            const techHtml = Array.isArray(proj.technologies) && proj.technologies.length
+                ? `<div><strong>Technologies:</strong> ${proj.technologies.map(escapeHtml).join(', ')}</div>`
                 : '';
-            const urlHtml = proj.url ? `<p class="muted">${escapeHtml(proj.url)}</p>` : '';
+            const urlHtml = proj.url ? `<div class="muted">${escapeHtml(proj.url)}</div>` : '';
             const descHtml = proj.description ? `<p>${escapeHtml(proj.description)}</p>` : '';
             return `<article class="entry">
-  <div class="entry-header"><strong>${escapeHtml(proj.name)}</strong>${tech}</div>
-  ${descHtml}${urlHtml}
+  <div><strong>${escapeHtml(proj.name)}</strong></div>
+  ${descHtml}${techHtml}${urlHtml}
 </article>`;
         }).join('')}</section>`
         : '';
 
     const educationHtml = education.length
-        ? `<section><h2>Education</h2><ul>${education.map((edu) => {
-            const field = edu.fieldOfStudy ? ` in ${escapeHtml(edu.fieldOfStudy)}` : '';
-            const years = [edu.startYear, edu.graduationYear].filter((y) => y !== null && y !== undefined).map(escapeHtml).join('–');
+        ? `<section><h2>Education</h2>${education.map((edu) => {
+            const field = edu.fieldOfStudy ? `, ${escapeHtml(edu.fieldOfStudy)}` : '';
+            const years = [edu.startYear, edu.graduationYear].filter((y) => y !== null && y !== undefined).map(escapeHtml).join(' – ');
             const grade = edu.grade ? ` · ${escapeHtml(edu.grade)}` : '';
-            return `<li><strong>${escapeHtml(edu.degree)}${field}</strong>, ${escapeHtml(edu.institution)}${years ? ` (${years})` : ''}${grade}</li>`;
-        }).join('')}</ul></section>`
+            return `<article class="entry">
+  <div><strong>${escapeHtml(edu.degree)}${field}</strong> — ${escapeHtml(edu.institution)}</div>
+  ${years || grade ? `<div class="role-dates">${years}${grade}</div>` : ''}
+</article>`;
+        }).join('')}</section>`
         : '';
 
     const certsHtml = certifications.length
         ? `<section><h2>Certifications</h2>${renderListItems(certifications)}</section>`
+        : '';
+
+    const achievementsHtml = achievements.length
+        ? `<section><h2>Achievements</h2>${renderListItems(achievements)}</section>`
         : '';
 
     return `<!DOCTYPE html>
@@ -102,26 +112,33 @@ function buildResumeHtml(tailoredResume) {
   <meta charset="UTF-8" />
   <title>${escapeHtml(c.fullName || 'Resume')}</title>
   <style>
-    body { font-family: Arial, Helvetica, sans-serif; color: #1a1a1a; font-size: 11pt; line-height: 1.45; margin: 0; }
-    header { border-bottom: 1.5px solid #222; padding-bottom: 8px; margin-bottom: 12px; }
+    @page { size: A4; margin: 12mm 14mm; }
+    html, body {
+      font-family: 'Calibri', 'Helvetica', 'Arial', sans-serif;
+      font-size: ${fontSizePt}pt;
+      line-height: ${lineHeight};
+      color: #111;
+      background: #fff;
+      margin: 0;
+    }
     h1 { font-size: 18pt; margin: 0 0 4px 0; }
-    .target-role { font-size: 10pt; color: #444; margin: 0 0 4px 0; }
-    .contact { font-size: 9.5pt; color: #333; margin: 0; }
-    section { margin-bottom: 12px; }
-    h2 { font-size: 11.5pt; text-transform: uppercase; letter-spacing: 0.04em; border-bottom: 1px solid #ddd; padding-bottom: 2px; margin: 0 0 6px 0; }
-    .entry { margin-bottom: 8px; }
-    .entry-header { display: flex; justify-content: space-between; align-items: baseline; }
-    .dates, .muted { color: #555; font-size: 9.5pt; }
-    ul { margin: 4px 0 0 18px; padding: 0; }
-    li { margin-bottom: 2px; }
-    p { margin: 3px 0; }
+    h2 { font-size: 11pt; margin: 10px 0 4px 0; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid #ccc; padding-bottom: 2px; }
+    p { margin: 0 0 4px 0; }
+    ul { margin: 2px 0 6px 0; padding-left: 16px; }
+    li { margin: 0 0 2px 0; }
+    .entry { margin-bottom: 6px; }
+    .role-header { display: flex; justify-content: space-between; font-weight: 600; }
+    .role-dates { color: #555; font-weight: normal; font-size: 9.5pt; }
+    .contact { font-size: 9.5pt; color: #333; margin: 0 0 8px 0; }
+    .skills-row { margin: 0 0 3px 0; font-size: 10pt; }
+    .skills-row strong { color: #000; }
+    .muted { color: #555; font-size: 9.5pt; }
   </style>
 </head>
 <body>
   <header>
     <h1>${escapeHtml(c.fullName || 'Candidate')}</h1>
-    ${targetRole.title ? `<p class="target-role">${escapeHtml(targetRole.title)}${targetRole.company ? ` — ${escapeHtml(targetRole.company)}` : ''}</p>` : ''}
-    ${contactParts.length ? `<p class="contact">${contactParts.map(escapeHtml).join(' | ')}</p>` : ''}
+    ${contactParts.length ? `<div class="contact">${contactParts.map(escapeHtml).join(' · ')}</div>` : ''}
   </header>
   ${summaryHtml}
   ${skillsHtml}
@@ -129,6 +146,7 @@ function buildResumeHtml(tailoredResume) {
   ${projectsHtml}
   ${educationHtml}
   ${certsHtml}
+  ${achievementsHtml}
 </body>
 </html>`;
 }

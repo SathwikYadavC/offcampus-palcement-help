@@ -1,5 +1,6 @@
 export const MATCH_TIER_LABELS = {
     good: 'Strong match',
+    moderate: 'Moderate match',
     low: 'Low match — apply with caution',
     weak: 'Weak match — not recommended',
     unscored: 'Not scored yet'
@@ -17,30 +18,6 @@ export const JOB_SKILLS_SOURCE_LABELS = {
     mixed: 'Required skills partly inferred'
 };
 
-export const ANSWER_SOURCE_LABELS = {
-    profile: 'From your profile',
-    llm: 'AI-generated',
-    user: 'Your answer'
-};
-
-export const QUESTION_STATUS_LABELS = {
-    answered: 'Answered',
-    requires_user_input: 'Needs your input',
-    not_applicable: 'Not applicable'
-};
-
-export const FORM_FIELD_SOURCE_LABELS = {
-    profile: 'From your profile',
-    tailored_resume: 'From tailored resume',
-    user: 'Your answer',
-    requires_user_input: 'Needs your input'
-};
-
-export const DRAFT_STATUS_LABELS = {
-    draft: 'Needs answers',
-    ready_for_review: 'Ready for review'
-};
-
 export const WORKFLOW_STEP_LABELS = {
     init: 'Starting up',
     resume_intelligence: 'Analyzing resume',
@@ -52,27 +29,6 @@ export const WORKFLOW_STEP_LABELS = {
     human_approval: 'Waiting for your approval',
     completed: 'Completed',
     error: 'Something went wrong'
-};
-
-export const WORKFLOW_STATUS_LABELS = {
-    running: 'In progress',
-    awaiting_user_input: 'Needs your input',
-    awaiting_approval: 'Waiting for approval',
-    completed: 'Completed',
-    error: 'Failed'
-};
-
-export const STEP_EXECUTION_STATUS_LABELS = {
-    succeeded: 'Done',
-    failed: 'Failed',
-    skipped: 'Skipped',
-    running: 'In progress',
-    pending: 'Pending'
-};
-
-export const EXPLANATION_SOURCE_LABELS = {
-    gemini: 'AI-generated',
-    fallback: 'Auto-generated'
 };
 
 export const MANUAL_APPLY_LABELS = {
@@ -96,6 +52,12 @@ export const APPLIED_JOB_LABELS = {
     closing_soon: 'Closing soon',
     expired: 'Expired',
     open: 'Open'
+};
+
+export const THRESHOLD_LABELS = {
+    showAll: 'Show all',
+    hideBelowThreshold: 'Hide below threshold',
+    aiDisclaimer: 'These links are AI-suggested. Verify each job is still open before applying.'
 };
 
 export function getLabel(map, key, fallback = 'Unknown') {

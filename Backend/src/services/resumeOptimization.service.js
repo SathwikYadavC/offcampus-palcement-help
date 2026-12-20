@@ -183,7 +183,8 @@ async function getPdfStream(
     return {
         stream,
         fileName: `tailored-resume-${sanitizeSegment(jobId)}.pdf`,
-        bytes: record.pdf.bytes
+        bytes: record.pdf.bytes,
+        tailoredResume: record
     };
 }
 

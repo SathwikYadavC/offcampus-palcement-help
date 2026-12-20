@@ -13,7 +13,7 @@ export async function listJobs({ page = 1, limit = 10, company, remote, experien
     return response.data;
 }
 
-export async function discoverJobs() {
-    const response = await api.post('/api/agents/jobs/discover');
+export async function discoverJobs(payload = {}) {
+    const response = await api.post('/api/agents/jobs/discover', payload);
     return response.data;
 }

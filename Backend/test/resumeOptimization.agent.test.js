@@ -601,3 +601,253 @@ test('GET /api/agents/resume-optimization lists tailored resumes for authenticat
     assert.equal(body.resumes[0].pdf.buffer, undefined);
     assert.equal(body.pagination.total, 1);
 });
+
+// --- 8. Phase 13 Tests: Achievements, One-Page Loop, HTML Sections, Filenames ---
+
+test('checkFactualConsistency retains grounded achievements and removes ungrounded ones', () => {
+    const profile = {
+        personalInfo: { fullName: 'Olivia Smith', email: 'olivia@example.com' },
+        summary: 'Backend engineer who won the Best Hack Award in 2025.',
+        skills: { technical: ['Node.js'], soft: [], tools: [], languages: [] },
+        experience: [{
+            company: 'Acme',
+            role: 'Engineer',
+            startDate: '2024',
+            endDate: null,
+            description: ['Built APIs'],
+            highlights: ['Reduced API latency by 40%']
+        }],
+        education: [],
+        projects: [],
+        certifications: ['AWS Certified Developer']
+    };
+
+    const draft = {
+        skills: { technical: ['Node.js'], soft: [], tools: [], languages: [] },
+        experience: [{ company: 'Acme', role: 'Engineer', startDate: '2024', endDate: null, description: ['Built APIs'], highlights: [] }],
+        education: [],
+        projects: [],
+        certifications: [],
+        achievements: [
+            'Won the Best Hack Award in 2025',
+            'Reduced API latency by 40%',
+            'Invented Quantum Database Engine'
+        ]
+    };
+
+    const { sanitized, removed } = checkFactualConsistency(draft, profile);
+    assert.deepEqual(sanitized.achievements, [
+        'Won the Best Hack Award in 2025',
+        'Reduced API latency by 40%'
+    ]);
+    assert.ok(removed.some((r) => r.includes('Unverified achievement removed: Invented Quantum Database Engine')));
+});
+
+test('buildOptimizationPrompt includes one-page, ATS, achievements, action verb, and bullet guidance', () => {
+    const prompt = buildOptimizationPrompt(
+        { summary: 'Dev', skills: { technical: ['Node.js'] }, experience: [] },
+        { role: { title: 'Backend Dev' }, company: { name: 'Acme' }, skills: { required: ['Node.js'], preferred: [] } }
+    );
+    assert.match(prompt, /ONE PAGE/i);
+    assert.match(prompt, /ATS-friendly/i);
+    assert.match(prompt, /achievements/i);
+    assert.match(prompt, /action verb/i);
+    assert.match(prompt, /2-5 bullet/i);
+});
+
+test('buildResumeHtml renders all sections in order and omits empty sections', () => {
+    const fullHtml = buildResumeHtml({
+        contact: { fullName: 'Olivia Smith', email: 'o@example.com', phone: '999', location: 'Bengaluru', links: ['github.com/o'] },
+        summary: 'Experienced backend developer.',
+        skills: { technical: ['Node.js'], tools: ['Docker'], languages: ['English'], soft: ['Ownership'] },
+        experience: [{ company: 'Acme', role: 'Dev', startDate: '2024', endDate: null, description: ['Built services'], highlights: ['Cut latency'] }],
+        projects: [{ name: 'ProjA', description: 'API gateway', technologies: ['Node.js'], url: 'https://example.com' }],
+        education: [{ institution: 'IIT', degree: 'B.Tech', fieldOfStudy: 'CS', startYear: 2020, graduationYear: 2024 }],
+        certifications: ['AWS SAA'],
+        achievements: ['Best Hack Award']
+    });
+    for (const heading of ['Summary', 'Skills', 'Experience', 'Projects', 'Education', 'Certifications', 'Achievements']) {
+        assert.ok(fullHtml.includes(`<h2>${heading}</h2>`), `Missing section ${heading}`);
+    }
+
+    const sparseHtml = buildResumeHtml({
+        contact: { fullName: 'Olivia Smith' },
+        summary: 'Experienced backend developer.',
+        skills: { technical: ['Node.js'], tools: [], languages: [], soft: [] },
+        experience: [],
+        projects: [],
+        education: [],
+        certifications: [],
+        achievements: []
+    });
+    assert.ok(sparseHtml.includes('<h2>Summary</h2>'));
+    assert.ok(sparseHtml.includes('<h2>Skills</h2>'));
+    assert.ok(!sparseHtml.includes('<h2>Projects</h2>'));
+    assert.ok(!sparseHtml.includes('<h2>Certifications</h2>'));
+    assert.ok(!sparseHtml.includes('<h2>Achievements</h2>'));
+});
+
+test('renderTailoredResumePdf reduces highlights on multi-page output, stays bounded at 5 attempts, and makes no LLM calls', async () => {
+    const sampleDoc = {
+        contact: { fullName: 'Olivia Smith' },
+        summary: 'Backend engineer.',
+        skills: { technical: ['Node.js'], tools: [], languages: [], soft: [] },
+        experience: [
+            {
+                company: 'OldCo',
+                role: 'Intern',
+                startDate: '2021-01',
+                endDate: '2021-06',
+                description: [],
+                highlights: ['H1', 'H2', 'H3', 'H4', 'H5']
+            },
+            {
+                company: 'NewCo',
+                role: 'Engineer',
+                startDate: '2024-01',
+                endDate: null,
+                description: [],
+                highlights: ['N1', 'N2', 'N3', 'N4']
+            }
+        ],
+        education: [{ institution: 'IIT', degree: 'B.Tech', fieldOfStudy: 'CS', startYear: 2018, graduationYear: 2022 }],
+        projects: [],
+        certifications: [],
+        achievements: []
+    };
+
+    const calls = [];
+    let pageCalls = 0;
+    const result = await renderTailoredResumePdf(sampleDoc, {
+        buildHtmlFn: (doc, opts) => {
+            calls.push({ doc, opts });
+            return buildResumeHtml(doc, opts);
+        },
+        htmlToPdfFn: async () => Buffer.from('%PDF-1.4 fake'),
+        pageCountFn: async () => {
+            pageCalls += 1;
+            return pageCalls === 1 ? { numpages: 2 } : { numpages: 1 };
+        }
+    });
+
+    assert.equal(calls.length, 2);
+    assert.ok(Buffer.isBuffer(result.buffer));
+    assert.equal(calls[0].doc.experience[0].highlights.length, 5);
+    assert.equal(calls[1].doc.experience[0].highlights.length, 3);
+    assert.equal(sampleDoc.experience[0].highlights.length, 5);
+    assert.deepEqual(calls[1].doc.skills.technical, ['Node.js']);
+    assert.equal(calls[1].doc.education.length, 1);
+
+    const boundedCalls = [];
+    await renderTailoredResumePdf(sampleDoc, {
+        buildHtmlFn: (doc, opts) => {
+            boundedCalls.push(doc);
+            return buildResumeHtml(doc, opts);
+        },
+        htmlToPdfFn: async () => Buffer.from('%PDF-1.4 still-long'),
+        pageCountFn: async () => ({ numpages: 2 })
+    });
+    assert.equal(boundedCalls.length, 5);
+});
+
+test('buildResumeFilename sanitizes segments, handles missing fields, and truncates to <= 120 chars', () => {
+    const { buildResumeFilename } = require('../src/controllers/resumeOptimization.controller');
+
+    assert.equal(
+        buildResumeFilename(
+            { contact: { fullName: 'Olivia Smith' }, targetRole: { company: 'Acme Corp', title: 'Backend Developer' } },
+            'job1'
+        ),
+        'Olivia_Smith_Acme_Corp_Backend_Developer.pdf'
+    );
+
+    assert.equal(
+        buildResumeFilename(
+            { contact: { fullName: "O'Brien, John" }, targetRole: { company: 'A/B:C*?', title: 'SDE 1' } },
+            'job2'
+        ),
+        'OBrien_John_ABC_SDE_1.pdf'
+    );
+
+    assert.equal(
+        buildResumeFilename(
+            { contact: { fullName: '' }, targetRole: { company: 'Acme', title: 'Dev' } },
+            'job3'
+        ),
+        'tailored-resume-job3.pdf'
+    );
+
+    const longName = buildResumeFilename(
+        {
+            contact: { fullName: 'A'.repeat(60) },
+            targetRole: { company: 'B'.repeat(60), title: 'C'.repeat(60) }
+        },
+        'job4'
+    );
+    assert.ok(longName.length <= 120);
+    assert.ok(longName.endsWith('.pdf'));
+});
+
+test('downloadTailoredResumePdf sets Content-Disposition and X-Resume-Filename headers', async (t) => {
+    const { server, baseUrl } = await createTestServer({
+        controllerDeps: {
+            getPdfStreamFn: async () => ({
+                stream: Readable.from([Buffer.from('%PDF-1.4')]),
+                fileName: 'tailored-resume-job_1.pdf',
+                tailoredResume: {
+                    contact: { fullName: 'Olivia Smith' },
+                    targetRole: { company: 'Acme Corp', title: 'Backend Developer' }
+                }
+            })
+        }
+    });
+    t.after(() => server.close());
+
+    const res = await fetch(`${baseUrl}/api/agents/resume-optimization/job_1/pdf`);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/pdf');
+    assert.equal(
+        res.headers.get('content-disposition'),
+        'attachment; filename="Olivia_Smith_Acme_Corp_Backend_Developer.pdf"'
+    );
+    assert.equal(
+        res.headers.get('x-resume-filename'),
+        'Olivia_Smith_Acme_Corp_Backend_Developer.pdf'
+    );
+});
+
+test('buildOptimizationPrompt includes complete profile details (detailedDescription, projects, achievements, targetJobProfiles)', () => {
+    const prompt = buildOptimizationPrompt(
+        {
+            personalInfo: { fullName: 'Olivia Smith' },
+            summary: 'Backend engineer',
+            professionalDetails: { yearsOfExperience: 3, currentJobTitle: 'SDE-2' },
+            skills: { technical: ['Node.js'], frameworks: ['Express'], databases: ['MongoDB'] },
+            experience: [{
+                company: 'Acme',
+                role: 'SDE-2',
+                detailedDescription: 'Designed event-driven microservices handling 10k RPS.',
+                responsibilities: ['Owned payment service'],
+                achievements: ['Reduced p99 latency by 45%'],
+                technologies: ['Node.js', 'Kafka'],
+                quantifiableResults: ['99.99% uptime']
+            }],
+            projects: [{
+                name: 'OrderFlow',
+                overview: 'Distributed order processor',
+                description: 'Built idempotent order pipeline in Node.js and MongoDB.',
+                personalImplementation: 'Implemented outbox worker',
+                technologies: ['Node.js', 'MongoDB'],
+                results: 'Zero duplicate charges'
+            }],
+            achievements: [{ title: 'Top Performer 2025', description: 'Awarded for reliability', metrics: '99.99% SLA' }],
+            targetJobProfiles: [{ targetTitle: 'Senior Backend Engineer', workMode: 'remote' }]
+        },
+        { role: { title: 'Backend Engineer' }, company: { name: 'Beta' }, skills: { required: ['Node.js', 'MongoDB'], preferred: [] } }
+    );
+
+    assert.ok(prompt.includes('Designed event-driven microservices handling 10k RPS.'));
+    assert.ok(prompt.includes('Implemented outbox worker'));
+    assert.ok(prompt.includes('Top Performer 2025'));
+    assert.ok(prompt.includes('Senior Backend Engineer'));
+});

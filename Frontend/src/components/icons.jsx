@@ -84,24 +84,6 @@ export function IconX({ size, className }) {
     );
 }
 
-export function IconArrowRight({ size, className }) {
-    return (
-        <Svg size={size} className={className}>
-            <line x1="5" y1="12" x2="19" y2="12" />
-            <polyline points="12 5 19 12 12 19" />
-        </Svg>
-    );
-}
-
-export function IconArrowLeft({ size, className }) {
-    return (
-        <Svg size={size} className={className}>
-            <line x1="19" y1="12" x2="5" y2="12" />
-            <polyline points="12 19 5 12 12 5" />
-        </Svg>
-    );
-}
-
 export function IconSearch({ size, className }) {
     return (
         <Svg size={size} className={className}>
@@ -126,14 +108,6 @@ export function IconTrash({ size, className }) {
         <Svg size={size} className={className}>
             <polyline points="3 6 5 6 21 6" />
             <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-        </Svg>
-    );
-}
-
-export function IconPlay({ size, className }) {
-    return (
-        <Svg size={size} className={className}>
-            <polygon points="5 3 19 12 5 21 5 3" />
         </Svg>
     );
 }
@@ -181,15 +155,6 @@ export function IconExternalLink({ size, className }) {
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
             <polyline points="15 3 21 3 21 9" />
             <line x1="10" y1="14" x2="21" y2="3" />
-        </Svg>
-    );
-}
-
-export function IconCopy({ size, className }) {
-    return (
-        <Svg size={size} className={className}>
-            <rect x="9" y="9" width="13" height="13" rx="2" />
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </Svg>
     );
 }

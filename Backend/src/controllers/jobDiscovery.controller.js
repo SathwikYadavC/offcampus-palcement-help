@@ -1,6 +1,12 @@
 const { z } = require('zod');
 const { discoverJobs, JobDiscoveryError, DEFAULT_JOB_SOURCES } = require('../agents/jobDiscovery.agent');
-const { upsertJobListings, listJobs, getJobById } = require('../services/jobListing.service');
+const { upsertJobListings, getJobById } = require('../services/jobListing.service');
+const JobListingModel = require('../models/jobListing.model');
+const {
+    linkJobsToUser,
+    getLinkedJobs,
+    getLinkedJobIds
+} = require('../services/userJobLink.service');
 
 const discoveryRequestSchema = z.object({
     sources: z.array(
@@ -16,11 +22,24 @@ const discoveryRequestSchema = z.object({
 function createJobDiscoveryController({
     discoverJobsFn = discoverJobs,
     upsertJobListingsFn = upsertJobListings,
-    listJobsFn = listJobs,
-    getJobByIdFn = getJobById
+    listJobsFn = null,
+    getJobByIdFn = getJobById,
+    jobListingModel = JobListingModel,
+    linkJobsToUserFn = linkJobsToUser,
+    getLinkedJobsFn = getLinkedJobs,
+    getLinkedJobIdsFn = getLinkedJobIds
 } = {}) {
     async function triggerDiscovery(req, res) {
         const hasExplicitSources = Array.isArray(req.body?.sources) && req.body.sources.length > 0;
+        if (!hasExplicitSources && DEFAULT_JOB_SOURCES.length === 0) {
+            return res.status(200).json({
+                success: true,
+                listings: [],
+                errors: [],
+                persisted: 0,
+                message: 'No sources configured. Use the AI job finder to discover Indian job links.'
+            });
+        }
         const payload = hasExplicitSources ? req.body : { sources: DEFAULT_JOB_SOURCES };
         const parsed = discoveryRequestSchema.safeParse(payload);
         if (!parsed.success) {
@@ -50,10 +69,30 @@ function createJobDiscoveryController({
 
         try {
             const persistence = await upsertJobListingsFn(discoveryResult.listings);
+            let persistedJobs = Array.isArray(persistence?.jobs) ? persistence.jobs : [];
+            if (
+                persistedJobs.length === 0
+                && discoveryResult.listings.length > 0
+                && upsertJobListingsFn === upsertJobListings
+                && jobListingModel?.find
+            ) {
+                const fingerprints = discoveryResult.listings.map((l) => l?.fingerprint).filter(Boolean);
+                if (fingerprints.length > 0) {
+                    const q = jobListingModel.find({ fingerprint: { $in: fingerprints } });
+                    persistedJobs = typeof q.lean === 'function' ? await q.lean() : await q;
+                }
+            }
+            const jobIds = persistedJobs.map((j) => j?._id).filter(Boolean);
+            if (req.user?.id && jobIds.length > 0 && linkJobsToUserFn) {
+                const linkSource = parsed.data.sources.some((s) => s.type === 'url')
+                    ? 'manual_apply'
+                    : 'discovery';
+                await linkJobsToUserFn(req.user.id, jobIds, { source: linkSource });
+            }
             return res.status(200).json({
                 success: true,
                 message: 'Job discovery completed',
-                listings: discoveryResult.listings,
+                listings: persistedJobs.length > 0 ? persistedJobs : discoveryResult.listings,
                 errors: discoveryResult.errors,
                 persisted: persistence.persisted
             });
@@ -69,10 +108,9 @@ function createJobDiscoveryController({
     async function listJobsController(req, res) {
         try {
             const { company, remote, experienceLevel, page, limit } = req.query;
-            const result = await listJobsFn(
-                { company, remote, experienceLevel },
-                { page, limit }
-            );
+            const result = listJobsFn
+                ? await listJobsFn({ company, remote, experienceLevel }, { page, limit })
+                : await getLinkedJobsFn(req.user.id, { company, remote, experienceLevel, page, limit });
             return res.status(200).json({
                 success: true,
                 ...result
@@ -88,6 +126,16 @@ function createJobDiscoveryController({
 
     async function getJobController(req, res) {
         try {
+            if (getLinkedJobIdsFn && req.user?.id) {
+                const linkedIds = await getLinkedJobIdsFn(req.user.id);
+                const linkedSet = new Set(linkedIds.map(String));
+                if (!linkedSet.has(String(req.params.id))) {
+                    return res.status(404).json({
+                        success: false,
+                        message: 'Job listing not found'
+                    });
+                }
+            }
             const job = await getJobByIdFn(req.params.id);
             if (!job) {
                 return res.status(404).json({

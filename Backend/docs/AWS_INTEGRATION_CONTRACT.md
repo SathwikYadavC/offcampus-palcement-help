@@ -2,7 +2,7 @@
 
 This document defines the exact adapter boundaries, event payloads, environment secrets, and deployment requirements between the AI/Backend layer and AWS infrastructure.
 
-> **Scope note:** The AI layer does **not** import `@aws-sdk/*` or `aws-sdk`. All external storage and notification I/O is routed through two swappable adapter modules under `Backend/src/adapters/`. The AWS teammate replaces the default local/no-op implementations with S3 and SNS behind these exact function signatures.
+> **Scope note:** The AI layer does **not** import `@aws-sdk/*` or `aws-sdk`. External artifact storage I/O is routed through `Backend/src/adapters/artifactStorage.adapter.js`. The AWS teammate replaces the default local implementation with S3 behind these exact function signatures. (The SNS notification adapter was removed along with the workflow orchestration feature.)
 
 ---
 
@@ -56,28 +56,9 @@ Used for:
 
 ---
 
-## 2. Notification Event Adapter (`Backend/src/adapters/notification.adapter.js`)
+## 2. PDF Rendering Runtime
 
-Default implementation is a no-op (`getNotificationKind() === 'noop'`, silent during tests, logs in non-test dev). The AWS teammate swaps this module to publish to an **SNS Topic** (or EventBridge).
-
-### Exported Interface
-
-#### `emitEvent(eventName, payload)`
-- **Parameters:**
-  - `eventName` (`string`): One of the cataloged event names below.
-  - `payload` (`object`): JSON-serializable event payload.
-- **Returns:** `Promise<{ emitted: boolean, messageId?: string, error?: string }>`
-- **Error semantics:** **Must never throw** to callers. Call sites also wrap `emitEvent` in `try/catch` after DB persistence so notification failures never abort workflows.
-
-#### `getNotificationKind()`
-- **Returns:** `'noop' | 'sns'`
-
-### Event Catalog
-
-| Event Name | Trigger | Payload Shape |
-|---|---|---|
-| `workflow.completed` | `workflowRunner.syncRunSummary` when `status === 'completed'` | `{ threadId, userId, jobId, status }` |
-| `workflow.error` | `workflowRunner.syncRunSummary` when `deriveRunStatus(state) === 'error'` | `{ threadId, userId, jobId, currentStep, errors }` |
+Only **Puppeteer** (Chromium for tailored resume PDF rendering) is required at runtime. Playwright and browser-automation dependencies have been removed.
 
 ---
 
@@ -88,20 +69,18 @@ The AI layer reads all secrets from `process.env`. Provision these in **AWS Secr
 | Environment Variable | Required | Consumer(s) | Purpose |
 |---|---|---|---|
 | `GOOGLE_GENAI_API_KEY` | Yes | `Backend/src/services/ai.service.js` | Gemini LLM API key |
-| `MONGO_URI` | Yes | `Backend/src/config/db.js` | MongoDB connection string |
+| `MONGO_URI` | Yes | `Backend/src/config/database.js` | MongoDB connection string |
 | `JWT_SECRET` | Yes | `Backend/src/middlewares/auth.middleware.js`, `auth.controller.js` | JWT signing/verification secret |
 | `PORT` | No (default `3000`) | `Backend/server.js` | HTTP server port |
 | `NODE_ENV` | Recommended (`production`) | Global | Environment mode |
 | `FRONTEND_URL` / `CORS_ORIGIN` | Recommended | `Backend/src/app.js` | Allowed CORS origin |
-| `AWS_REGION` | When S3/SNS active | `artifactStorage.adapter.js`, `notification.adapter.js` | AWS region |
+| `AWS_REGION` | When S3 active | `artifactStorage.adapter.js` | AWS region |
 | `ARTIFACTS_S3_BUCKET` | When S3 active | `artifactStorage.adapter.js` | Private S3 bucket for PDFs |
-| `SNS_TOPIC_ARN` | When SNS active | `notification.adapter.js` | SNS topic ARN for workflow events |
 
 ---
 
 ## 4. Teammate Swap Checklist
 
-1. Install `@aws-sdk/client-s3` and `@aws-sdk/client-sns` in the deployment build (or AWS branch).
+1. Install `@aws-sdk/client-s3` in the deployment build (or AWS branch).
 2. Replace `Backend/src/adapters/artifactStorage.adapter.js` keeping `saveArtifact`, `deleteArtifact`, `getArtifactStream`, `getArtifactPath` (return `null`), and `getStorageKind` (return `'s3'`).
-3. Replace `Backend/src/adapters/notification.adapter.js` keeping `emitEvent` (never throwing) and `getNotificationKind` (return `'sns'`).
-4. Run `cd Backend && npm test` — all existing unit, integration, and adapter contract tests must pass with zero changes to agents, controllers, or routes.
+3. Run `cd Backend && npm test` — all existing unit, integration, and adapter contract tests must pass with zero changes to agents, controllers, or routes.

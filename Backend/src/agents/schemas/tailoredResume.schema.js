@@ -54,7 +54,8 @@ const TailoredResumeDraftSchema = z.object({
     experience: z.array(tailoredExperienceItemSchema).default([]),
     education: z.array(tailoredEducationItemSchema).default([]),
     projects: z.array(tailoredProjectItemSchema).default([]),
-    certifications: z.array(z.string().trim().min(1)).default([])
+    certifications: z.array(z.string().trim().min(1)).default([]),
+    achievements: z.array(z.string().trim().min(1)).default([])
 });
 
 const TailoredResumeSchema = z.object({
@@ -72,6 +73,7 @@ const TailoredResumeSchema = z.object({
     education: z.array(tailoredEducationItemSchema).default([]),
     projects: z.array(tailoredProjectItemSchema).default([]),
     certifications: z.array(z.string().trim().min(1)).default([]),
+    achievements: z.array(z.string().trim().min(1)).default([]),
     removedContent: z.array(z.string()).default([]),
     metadata: z.object({
         generatedAt: z.string().trim().min(1),

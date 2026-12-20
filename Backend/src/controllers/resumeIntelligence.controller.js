@@ -4,7 +4,11 @@ const {
     analyzeResume,
     ResumeIntelligenceError
 } = require('../agents/resumeIntelligence.agent');
-const { upsertCandidateProfile, updatePreferredLocation } = require('../services/candidateProfile.service');
+const {
+    upsertCandidateProfile,
+    updatePreferredLocation,
+    updateCandidateProfileSections
+} = require('../services/candidateProfile.service');
 const CandidateProfileModel = require('../models/candidateProfile.model');
 
 const preferredLocationPatchSchema = z.object({
@@ -13,6 +17,27 @@ const preferredLocationPatchSchema = z.object({
         city: z.string().trim().optional(),
         remoteOnly: z.boolean().optional()
     })
+});
+
+const profileSectionPatchSchema = z.object({
+    personalInfo: z.record(z.string(), z.any()).optional(),
+    summary: z.string().nullable().optional(),
+    professionalDetails: z.record(z.string(), z.any()).optional(),
+    skills: z.record(z.string(), z.any()).optional(),
+    skillDetails: z.array(z.record(z.string(), z.any())).optional(),
+    experience: z.array(z.record(z.string(), z.any())).optional(),
+    education: z.array(z.record(z.string(), z.any())).optional(),
+    projects: z.array(z.record(z.string(), z.any())).optional(),
+    certifications: z.array(z.string()).optional(),
+    certificationDetails: z.array(z.record(z.string(), z.any())).optional(),
+    achievements: z.array(z.record(z.string(), z.any())).optional(),
+    additionalInfo: z.record(z.string(), z.any()).optional(),
+    targetJobProfiles: z.array(z.record(z.string(), z.any())).optional(),
+    preferredLocation: z.object({
+        country: z.string().trim().optional(),
+        city: z.string().trim().optional(),
+        remoteOnly: z.boolean().optional()
+    }).optional()
 });
 
 async function extractTextFromPdfBuffer(buffer) {
@@ -41,6 +66,7 @@ function createResumeIntelligenceController({
     analyzeResumeFn = analyzeResume,
     upsertProfileFn = upsertCandidateProfile,
     updatePreferredLocationFn = updatePreferredLocation,
+    updateProfileSectionsFn = updateCandidateProfileSections,
     candidateProfileModel = CandidateProfileModel
 } = {}) {
     async function analyzeResumeController(req, res) {
@@ -162,19 +188,58 @@ function createResumeIntelligenceController({
             });
         }
 
-        const parsed = preferredLocationPatchSchema.safeParse(req.body);
-        if (!parsed.success) {
+        const bodyKeys = req.body && typeof req.body === 'object' ? Object.keys(req.body) : [];
+        const isLocationOnly = bodyKeys.length === 1 && bodyKeys[0] === 'preferredLocation';
+
+        if (isLocationOnly) {
+            const parsed = preferredLocationPatchSchema.safeParse(req.body);
+            if (!parsed.success) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid preferred location.',
+                    errors: parsed.error.flatten()
+                });
+            }
+
+            try {
+                const profile = await updatePreferredLocationFn({
+                    userId: req.user.id,
+                    preferredLocation: parsed.data.preferredLocation,
+                    candidateProfileModel
+                });
+                if (!profile) {
+                    return res.status(404).json({
+                        success: false,
+                        message: 'Candidate profile not found'
+                    });
+                }
+
+                return res.status(200).json({
+                    success: true,
+                    profile,
+                    data: { candidateProfile: profile }
+                });
+            } catch (error) {
+                console.error('Failed to update preferred location:', error.message);
+                return res.status(500).json({
+                    success: false,
+                    message: 'Could not update preferred location.'
+                });
+            }
+        }
+
+        const parsedSections = profileSectionPatchSchema.safeParse(req.body ?? {});
+        if (!parsedSections.success || Object.keys(parsedSections.data).length === 0) {
             return res.status(400).json({
                 success: false,
-                message: 'Invalid preferred location.',
-                errors: parsed.error.flatten()
+                message: 'Invalid profile update payload.'
             });
         }
 
         try {
-            const profile = await updatePreferredLocationFn({
+            const profile = await updateProfileSectionsFn({
                 userId: req.user.id,
-                preferredLocation: parsed.data.preferredLocation,
+                updates: parsedSections.data,
                 candidateProfileModel
             });
             if (!profile) {
@@ -186,13 +251,14 @@ function createResumeIntelligenceController({
 
             return res.status(200).json({
                 success: true,
-                profile
+                profile,
+                data: { candidateProfile: profile }
             });
         } catch (error) {
-            console.error('Failed to update preferred location:', error.message);
+            console.error('Failed to update candidate profile:', error.message);
             return res.status(500).json({
                 success: false,
-                message: 'Could not update preferred location.'
+                message: 'Could not update candidate profile.'
             });
         }
     }

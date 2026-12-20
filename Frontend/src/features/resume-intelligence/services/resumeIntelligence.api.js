@@ -1,9 +1,4 @@
-import axios from 'axios';
-
-const api = axios.create({
-    baseURL: import.meta.env.VITE_API_URL || 'http://localhost:3000',
-    withCredentials: true
-});
+import { api } from '../../../api/client.js';
 
 export async function analyzeResume({ resumeFile, selfDescription }) {
     const formData = new FormData();
@@ -30,5 +25,10 @@ export async function getCandidateProfile() {
 
 export async function updatePreferredLocation(preferredLocation) {
     const response = await api.patch('/api/agents/resume/profile', { preferredLocation });
+    return response.data;
+}
+
+export async function updateCandidateProfile(updates) {
+    const response = await api.patch('/api/agents/resume/profile', updates);
     return response.data;
 }

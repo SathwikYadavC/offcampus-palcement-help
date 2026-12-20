@@ -185,8 +185,64 @@ async function updatePreferredLocation({
         );
 }
 
+const EDITABLE_PROFILE_SECTIONS = [
+    'personalInfo',
+    'summary',
+    'professionalDetails',
+    'skills',
+    'skillDetails',
+    'experience',
+    'education',
+    'projects',
+    'certifications',
+    'certificationDetails',
+    'achievements',
+    'additionalInfo',
+    'targetJobProfiles',
+    'preferredLocation'
+];
+
+async function updateCandidateProfileSections({
+    userId,
+    updates,
+    candidateProfileModel = CandidateProfileModel,
+    userModel = UserModel
+}) {
+    if (!userId) {
+        throw new Error('userId is required to update a candidate profile.');
+    }
+
+    const existing = await candidateProfileModel.findOne({ user: userId });
+    if (!existing) {
+        return null;
+    }
+
+    const setPayload = {};
+    for (const key of EDITABLE_PROFILE_SECTIONS) {
+        if (updates[key] !== undefined) {
+            setPayload[key] = updates[key];
+            existing[key] = updates[key];
+        }
+    }
+
+    const saved = typeof existing.save === 'function'
+        ? await existing.save()
+        : await candidateProfileModel.findOneAndUpdate(
+            { user: userId },
+            { $set: setPayload },
+            { new: true }
+        );
+
+    if (updates.skills) {
+        await syncUserSkills(userId, updates.skills, userModel);
+    }
+
+    return saved;
+}
+
 module.exports = {
     upsertCandidateProfile,
     updatePreferredLocation,
+    updateCandidateProfileSections,
     TRACKED_VERIFIED_PATHS
 };

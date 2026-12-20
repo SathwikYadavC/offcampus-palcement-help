@@ -764,11 +764,7 @@ async function discoverJobs(sources, {
     return { listings, errors };
 }
 
-const DEFAULT_JOB_SOURCES = [
-    { type: 'api', name: 'remotive', url: 'https://remotive.com/api/remote-jobs' },
-    { type: 'api', name: 'arbeitnow', url: 'https://www.arbeitnow.com/api/job-board-api' },
-    { type: 'api', name: 'jobicy', url: 'https://jobicy.com/api/v2/remote-jobs' }
-];
+const DEFAULT_JOB_SOURCES = [];
 
 module.exports = {
     JobDiscoveryError,

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import MyResumesPage from '../src/features/resumes/pages/MyResumesPage.jsx';
 import * as resumesApi from '../src/features/resumes/services/resumes.api.js';
@@ -29,6 +29,26 @@ describe('MyResumesPage', () => {
             pagination: { page: 1, limit: 20, total: 25, totalPages: 2 }
         });
 
+        resumesApi.downloadResumePdf.mockResolvedValue({
+            blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+            filename: 'Olivia_Smith_Acme_Backend_Engineer.pdf'
+        });
+
+        const createObjectURLSpy = vi.fn(() => 'blob:mock-url');
+        window.URL.createObjectURL = createObjectURLSpy;
+        window.URL.revokeObjectURL = vi.fn();
+
+        const createdAnchors = [];
+        const origCreateElement = document.createElement.bind(document);
+        const createElementSpy = vi.spyOn(document, 'createElement').mockImplementation((tag) => {
+            const el = origCreateElement(tag);
+            if (tag === 'a') {
+                el.click = vi.fn();
+                createdAnchors.push(el);
+            }
+            return el;
+        });
+
         render(<MemoryRouter><MyResumesPage /></MemoryRouter>);
 
         await waitFor(() => {
@@ -38,6 +58,17 @@ describe('MyResumesPage', () => {
         expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Previous' }).disabled).toBe(true);
         expect(screen.getByRole('button', { name: 'Next' }).disabled).toBe(false);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+
+        await waitFor(() => {
+            expect(resumesApi.downloadResumePdf).toHaveBeenCalledWith('job_1');
+            expect(createObjectURLSpy).toHaveBeenCalled();
+            expect(createdAnchors.length).toBe(1);
+            expect(createdAnchors[0].download).toBe('Olivia_Smith_Acme_Backend_Engineer.pdf');
+        });
+
+        createElementSpy.mockRestore();
     });
 
     it('renders empty state when resumes is empty', async () => {

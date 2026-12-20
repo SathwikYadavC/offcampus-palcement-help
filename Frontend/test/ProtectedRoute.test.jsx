@@ -75,4 +75,24 @@ describe('ProtectedRoute', () => {
             expect(screen.getByText('Dashboard Content')).toBeTruthy();
         });
     });
+
+    it('renders error alert instead of redirecting on transient 500 profile fetch error', async () => {
+        resumeApi.getCandidateProfile.mockRejectedValue({ response: { status: 500 } });
+
+        render(
+            <AuthContext.Provider value={{ user: { username: 'aarav' }, setUser: vi.fn(), loading: false, setLoading: vi.fn() }}>
+                <MemoryRouter initialEntries={['/dashboard']}>
+                    <Routes>
+                        <Route path="/onboarding" element={<div>Onboarding Page</div>} />
+                        <Route path="/dashboard" element={<ProtectedRoute requireProfile><div>Dashboard Content</div></ProtectedRoute>} />
+                    </Routes>
+                </MemoryRouter>
+            </AuthContext.Provider>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByRole('alert').textContent).toContain('Could not verify your profile right now');
+        });
+        expect(screen.queryByText('Onboarding Page')).toBeNull();
+    });
 });

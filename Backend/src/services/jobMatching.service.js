@@ -1,7 +1,11 @@
 const JobMatchModel = require('../models/jobMatch.model');
 const CandidateProfileModel = require('../models/candidateProfile.model');
 const JobListingModel = require('../models/jobListing.model');
-const { listJobs } = require('./jobListing.service');
+const {
+    getLinkedJobIds,
+    getLinkedJobs,
+    markMatchProcessed
+} = require('./userJobLink.service');
 const { matchJobs, JobMatchingError } = require('../agents/jobMatching.agent');
 
 /**
@@ -104,7 +108,10 @@ async function runMatchingForUser(
         candidateProfileModel = CandidateProfileModel,
         jobListingModel = JobListingModel,
         jobMatchModel = JobMatchModel,
-        listJobsFn = listJobs,
+        listJobsFn = null,
+        getLinkedJobIdsFn = getLinkedJobIds,
+        getLinkedJobsFn = getLinkedJobs,
+        markMatchProcessedFn = markMatchProcessed,
         matchJobsFn = matchJobs,
         upsertMatchesFn = upsertMatches,
         aiClient = null
@@ -121,9 +128,20 @@ async function runMatchingForUser(
 
     let jobs;
     if (Array.isArray(jobIds) && jobIds.length > 0) {
-        jobs = await jobListingModel.find({ _id: { $in: jobIds } });
-    } else {
+        let targetIds = jobIds;
+        if (!listJobsFn && getLinkedJobIdsFn) {
+            const linkedIds = await getLinkedJobIdsFn(userId);
+            const linkedSet = new Set(linkedIds.map(String));
+            targetIds = jobIds.filter((id) => linkedSet.has(String(id)));
+        }
+        jobs = targetIds.length > 0
+            ? await jobListingModel.find({ _id: { $in: targetIds } })
+            : [];
+    } else if (listJobsFn) {
         const listed = await listJobsFn({}, { page: 1, limit });
+        jobs = listed.jobs || [];
+    } else {
+        const listed = await getLinkedJobsFn(userId, { page: 1, limit });
         jobs = listed.jobs || [];
     }
 
@@ -136,6 +154,9 @@ async function runMatchingForUser(
 
     if (filteredMatches.length > 0) {
         await upsertMatchesFn(userId, filteredMatches, { jobMatchModel });
+    }
+    if (!listJobsFn && markMatchProcessedFn && jobs.length > 0) {
+        await markMatchProcessedFn(userId, jobs.map((j) => j._id).filter(Boolean));
     }
 
     const total = jobs.length;
