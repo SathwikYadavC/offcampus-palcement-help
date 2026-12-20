@@ -77,6 +77,7 @@ const JobListingSchema = z.object({
     description: descriptionSchema,
     skills: skillsSchema,
     postedAt: z.string().trim().min(1).optional(),
+    deadlineAt: z.string().trim().min(1).optional(),
     applyUrl: z.string().url(),
     sourceUrl: z.string().url(),
     salary: salarySchema.optional(),

@@ -17,10 +17,3 @@ export async function discoverJobs() {
     const response = await api.post('/api/agents/jobs/discover');
     return response.data;
 }
-
-export async function listSubmissions({ limit = 100 } = {}) {
-    const response = await api.get('/api/agents/application-automation', {
-        params: { limit }
-    });
-    return response.data;
-}

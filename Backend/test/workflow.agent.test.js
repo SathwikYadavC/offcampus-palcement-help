@@ -64,18 +64,6 @@ function createMockServices(overrides = {}) {
             calls.generateAndSaveApplicationDraft += 1;
             return { _id: 'draft_1', userInputRequired: [] };
         },
-        automateApplication: async () => ({
-            status: 'awaiting_approval',
-            approvalToken: 'tok_mock',
-            filledFields: ['email'],
-            unfilledFields: [],
-            submission: { _id: 'sub_1', ats: 'greenhouse', status: 'awaiting_approval' }
-        }),
-        submitApprovedApplication: async () => ({
-            _id: 'sub_1',
-            status: 'submitted',
-            submission: { confirmationId: 'CONF-MOCK' }
-        }),
         ...overrides
     };
 
@@ -102,7 +90,7 @@ test('WorkflowStateSchema validates valid state and rejects missing threadId/use
 
 // --- 2. Happy Path, Self-Skip & Human Approval Tests ---
 
-test('Graph happy path skips existing profile/discovery, interrupts at humanApproval, and resumes to ready_to_submit', async () => {
+test('Graph happy path prepares an application draft, pauses for review, then completes without submitting', async () => {
     const checkpointer = createInMemoryCheckpointer();
     const graph = buildApplyMateGraph(checkpointer);
     const { services, calls, mockRunModel } = createMockServices();
@@ -130,17 +118,8 @@ test('Graph happy path skips existing profile/discovery, interrupts at humanAppr
     );
 
     assert.equal(resumed.state.approvalDecision, 'approved');
-    assert.equal(resumed.state.currentStep, 'submission_approval');
-
-    const submitted = await resumeWorkflow(
-        started.threadId,
-        'user_1',
-        { submissionDecision: 'submit' },
-        { services },
-        { graph, workflowRunModel: mockRunModel }
-    );
-    assert.equal(submitted.state.currentStep, 'completed');
-    assert.equal(submitted.state.submission.status, 'submitted');
+    assert.equal(resumed.state.currentStep, 'completed');
+    assert.equal(resumed.state.submission, undefined);
 });
 
 test('Human approval rejection ends workflow cleanly at completed without error', async () => {
@@ -284,14 +263,6 @@ test('startWorkflow on completed thread is idempotent unless force=true, and own
         { services },
         { graph, workflowRunModel: mockRunModel }
     );
-    await resumeWorkflow(
-        first.threadId,
-        'user_1',
-        { submissionDecision: 'submit' },
-        { services },
-        { graph, workflowRunModel: mockRunModel }
-    );
-
     // Second start with same threadId should NOT re-run nodes
     const second = await startWorkflow(
         'user_1',
@@ -356,7 +327,7 @@ test('API routes enforce auth, strip sensitive inputs, enforce ownership, and ha
         ),
         resumeWorkflowFn: async (tid) => ({
             threadId: tid,
-            state: { threadId: tid, currentStep: 'ready_to_submit', approvalDecision: 'approved' }
+            state: { threadId: tid, currentStep: 'completed', approvalDecision: 'approved' }
         })
     });
 
@@ -397,7 +368,7 @@ test('API routes enforce auth, strip sensitive inputs, enforce ownership, and ha
     });
     const resumeBody = await resumeRes.json();
     assert.equal(resumeRes.status, 200);
-    assert.equal(resumeBody.state.currentStep, 'ready_to_submit');
+    assert.equal(resumeBody.state.currentStep, 'completed');
 
     // Cross-user GET -> 404
     authUserId = 'user_2';

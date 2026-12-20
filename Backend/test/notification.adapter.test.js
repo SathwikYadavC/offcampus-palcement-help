@@ -12,7 +12,6 @@ test('emitEvent returns { emitted: false } for valid event without throwing', as
         threadId: 'thread-1',
         userId: 'user-1',
         jobId: 'job-1',
-        submissionId: 'sub-1',
         status: 'completed'
     });
     assert.equal(res.emitted, false);
@@ -21,10 +20,7 @@ test('emitEvent returns { emitted: false } for valid event without throwing', as
 test('emitEvent handles all cataloged events gracefully', async () => {
     const events = [
         'workflow.completed',
-        'workflow.error',
-        'application.submitted',
-        'application.manual_action_required',
-        'application.verification_required'
+        'workflow.error'
     ];
     for (const evt of events) {
         const res = await notificationAdapter.emitEvent(evt, { test: true });

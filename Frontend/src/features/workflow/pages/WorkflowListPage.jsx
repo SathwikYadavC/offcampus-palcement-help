@@ -62,7 +62,7 @@ function WorkflowListPage() {
                     eyebrow="WORKFLOWS"
                     title="Workflow"
                     accent="runs"
-                    subhead="Every automation run, step by step."
+                    subhead="Track resume analysis, job matching, and application preparation."
                 />
 
                 {error && <p className="error-text" role="alert">{error}</p>}

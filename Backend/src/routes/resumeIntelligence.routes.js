@@ -47,4 +47,10 @@ resumeIntelligenceRouter.get(
     resumeIntelligenceController.getCandidateProfileController
 );
 
+resumeIntelligenceRouter.patch(
+    '/profile',
+    authMiddleware.authUser,
+    resumeIntelligenceController.updatePreferredLocationController
+);
+
 module.exports = resumeIntelligenceRouter;

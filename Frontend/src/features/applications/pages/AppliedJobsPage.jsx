@@ -1,83 +1,92 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router';
-import { fetchScreenshot, listSubmissions } from '../services/applications.api.js';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+    getAppliedSummary,
+    listAppliedJobs,
+    removeAppliedJob
+} from '../services/appliedJobs.api.js';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import StatCard from '../../../components/StatCard.jsx';
 import SkeletonCard from '../../../components/SkeletonCard.jsx';
 import EmptyState from '../../../components/EmptyState.jsx';
-import { IconCheck, IconClock, IconCopy, IconSend, IconWarning, IconX } from '../../../components/icons.jsx';
 import {
-    ATS_LABELS,
-    DETECTION_BLOCKER_LABELS,
-    SCREENSHOT_STAGE_LABELS,
-    SUBMISSION_STATUS_LABELS,
-    getErrorLabel,
-    getLabel
-} from '../../shared/labels.js';
+    IconBriefcase,
+    IconCheck,
+    IconClock,
+    IconExternalLink,
+    IconTrash,
+    IconWarning
+} from '../../../components/icons.jsx';
+import { APPLIED_JOB_LABELS, getLabel } from '../../shared/labels.js';
 
-function getStatusBadgeClass(status) {
-    if (status === 'submitted') return 'badge-green';
-    if (status === 'awaiting_approval' || status === 'manual_action_required') return 'badge-amber';
-    if (status === 'failed') return 'badge-red';
-    return '';
-}
+const CLOSING_SOON_MS = 48 * 60 * 60 * 1000;
 
-function formatBlockers(detection) {
-    if (!detection) return 'Manual action required';
-    if (detection.detail) return detection.detail;
-    const active = [];
-    if (detection.captcha) active.push(getLabel(DETECTION_BLOCKER_LABELS, 'captcha'));
-    if (detection.otp) active.push(getLabel(DETECTION_BLOCKER_LABELS, 'otp'));
-    if (detection.loginWall) active.push(getLabel(DETECTION_BLOCKER_LABELS, 'loginWall'));
-    if (detection.twoFactor) active.push(getLabel(DETECTION_BLOCKER_LABELS, 'twoFactor'));
-    if (detection.antiBot) active.push(getLabel(DETECTION_BLOCKER_LABELS, 'antiBot'));
-    return active.length > 0 ? `${active.join(', ')} — please apply manually` : 'Manual action required';
+function getDeadlineStatus(deadlineAt) {
+    if (!deadlineAt) return 'none';
+    const deadlineMs = new Date(deadlineAt).getTime();
+    if (Number.isNaN(deadlineMs)) return 'none';
+    const diff = deadlineMs - Date.now();
+    if (diff <= 0) return 'expired';
+    if (diff < CLOSING_SOON_MS) return 'closing_soon';
+    return 'open';
 }
 
 function AppliedJobsPage() {
-    const [submissions, setSubmissions] = useState([]);
-    const [counts, setCounts] = useState(null);
-    const [statusFilter, setStatusFilter] = useState('all');
+    const [items, setItems] = useState([]);
+    const [summary, setSummary] = useState({ total: 0, closingSoon: 0, pastDeadline: 0 });
     const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
+    const [bucketFilter, setBucketFilter] = useState('all');
     const [loading, setLoading] = useState(true);
+    const [removingId, setRemovingId] = useState('');
     const [error, setError] = useState('');
-    const [activeScreenshot, setActiveScreenshot] = useState(null);
 
-    const loadSubmissions = useCallback(async (pageNum = 1) => {
+    const loadData = useCallback(async (pageNum = 1) => {
         setLoading(true);
         setError('');
         try {
-            const res = await listSubmissions({ page: pageNum, limit: 20 });
-            setSubmissions(res?.submissions || []);
-            setCounts(res?.counts || null);
-            setPagination(res?.pagination || { page: pageNum, limit: 20, total: 0, totalPages: 1 });
+            const [listRes, summaryRes] = await Promise.all([
+                listAppliedJobs({ page: pageNum, limit: 20, sort: 'deadline_asc' }),
+                getAppliedSummary().catch(() => ({ total: 0, closingSoon: 0, pastDeadline: 0 }))
+            ]);
+            setItems(listRes?.items || []);
+            setPagination(listRes?.pagination || { page: pageNum, limit: 20, total: 0, totalPages: 1 });
+            setSummary({
+                total: summaryRes?.total ?? 0,
+                closingSoon: summaryRes?.closingSoon ?? 0,
+                pastDeadline: summaryRes?.pastDeadline ?? 0
+            });
         } catch (err) {
-            setError(err.response?.data?.message || 'Could not load applications.');
+            setError(err.response?.data?.message || 'Could not load applied jobs.');
         } finally {
             setLoading(false);
         }
     }, []);
 
     useEffect(() => {
-        loadSubmissions(1);
-    }, [loadSubmissions]);
+        loadData(1);
+    }, [loadData]);
 
-    const handleViewScreenshot = async (jobId, stage) => {
+    const visibleItems = useMemo(() => {
+        if (bucketFilter === 'all') return items;
+        return items.filter((item) => {
+            const status = getDeadlineStatus(item.deadlineAt);
+            if (bucketFilter === 'closingSoon') return status === 'closing_soon';
+            if (bucketFilter === 'pastDeadline') return status === 'expired';
+            return true;
+        });
+    }, [items, bucketFilter]);
+
+    const handleRemove = async (jobId) => {
+        const id = String(jobId);
+        setRemovingId(id);
         setError('');
         try {
-            const blob = await fetchScreenshot(jobId, stage);
-            const url = window.URL.createObjectURL(blob);
-            setActiveScreenshot({ stage, url });
+            await removeAppliedJob(id);
+            await loadData(pagination.page || 1);
         } catch (err) {
-            setError(err.response?.data?.message || 'Could not load screenshot.');
+            setError(err.response?.data?.message || 'Could not remove applied job.');
+        } finally {
+            setRemovingId('');
         }
-    };
-
-    const closeScreenshotModal = () => {
-        if (activeScreenshot?.url) {
-            window.URL.revokeObjectURL(activeScreenshot.url);
-        }
-        setActiveScreenshot(null);
     };
 
     if (loading) {
@@ -85,193 +94,151 @@ function AppliedJobsPage() {
             <main className="applymate-page">
                 <div className="page-shell" role="status" aria-label="Loading applied jobs">
                     <div className="jobs-list">
-                        <SkeletonCard lines={3} />
-                        <SkeletonCard lines={3} />
-                        <SkeletonCard lines={3} />
+                        <SkeletonCard lines={2} />
+                        <SkeletonCard lines={2} />
                     </div>
                 </div>
             </main>
         );
     }
 
-    const totalCount = counts
-        ? Object.values(counts).reduce((sum, n) => sum + (Number(n) || 0), 0)
-        : 0;
-
-    const filteredSubmissions = statusFilter === 'all'
-        ? submissions
-        : submissions.filter((sub) => sub.status === statusFilter);
-
-    const toggleFilter = (key) => {
-        setStatusFilter((prev) => (prev === key ? 'all' : key));
-    };
-
     return (
         <main className="applymate-page">
             <div className="page-shell">
                 <SectionHeader
-                    eyebrow="APPLICATIONS"
-                    title="Your"
-                    accent="applications"
-                    subhead="Track every application in one place."
+                    eyebrow="APPLIED JOBS"
+                    title="Your applied"
+                    accent="jobs"
+                    subhead="Jobs you marked as applied."
                 />
+
+                <section className="stat-row" aria-label="Applied jobs summary">
+                    <StatCard
+                        label="Total applied"
+                        value={summary.total}
+                        tone="default"
+                        icon={<IconCheck size={18} />}
+                        active={bucketFilter === 'all'}
+                        onClick={() => setBucketFilter('all')}
+                    />
+                    <StatCard
+                        label="Closing in <2 days"
+                        value={summary.closingSoon}
+                        tone="warning"
+                        icon={<IconClock size={18} />}
+                        active={bucketFilter === 'closingSoon'}
+                        onClick={() => setBucketFilter((prev) => (prev === 'closingSoon' ? 'all' : 'closingSoon'))}
+                    />
+                    <StatCard
+                        label="Past deadline"
+                        value={summary.pastDeadline}
+                        tone="danger"
+                        icon={<IconWarning size={18} />}
+                        active={bucketFilter === 'pastDeadline'}
+                        onClick={() => setBucketFilter((prev) => (prev === 'pastDeadline' ? 'all' : 'pastDeadline'))}
+                    />
+                </section>
 
                 {error && <p className="error-text" role="alert">{error}</p>}
 
-                {counts && (
-                    <section aria-label="Submission summary">
-                        {totalCount === 0 ? (
-                            <p className="muted-text" style={{ marginBottom: '1rem' }}>No submissions yet</p>
-                        ) : (
-                            <div className="stat-row">
-                                <StatCard
-                                    label={`Submitted: ${counts.submitted ?? 0}`}
-                                    value={counts.submitted ?? 0}
-                                    tone="success"
-                                    icon={<IconCheck size={18} />}
-                                    active={statusFilter === 'submitted'}
-                                    onClick={() => toggleFilter('submitted')}
-                                />
-                                <StatCard
-                                    label={`Awaiting approval: ${counts.awaiting_approval ?? 0}`}
-                                    value={counts.awaiting_approval ?? 0}
-                                    tone="warning"
-                                    icon={<IconClock size={18} />}
-                                    active={statusFilter === 'awaiting_approval'}
-                                    onClick={() => toggleFilter('awaiting_approval')}
-                                />
-                                <StatCard
-                                    label={`Needs manual action: ${counts.manual_action_required ?? 0}`}
-                                    value={counts.manual_action_required ?? 0}
-                                    tone="warning"
-                                    icon={<IconWarning size={18} />}
-                                    active={statusFilter === 'manual_action_required'}
-                                    onClick={() => toggleFilter('manual_action_required')}
-                                />
-                                <StatCard
-                                    label={`Failed: ${counts.failed ?? 0}`}
-                                    value={counts.failed ?? 0}
-                                    tone="danger"
-                                    icon={<IconX size={18} />}
-                                    active={statusFilter === 'failed'}
-                                    onClick={() => toggleFilter('failed')}
-                                />
-                            </div>
-                        )}
-                    </section>
-                )}
-
-                {submissions.length === 0 ? (
+                {items.length === 0 ? (
                     <EmptyState
-                        icon={<IconSend size={26} />}
-                        title="No applications yet"
-                        description="Find a job and prepare your first application."
+                        icon={<IconBriefcase size={26} />}
+                        title="No applied jobs yet"
+                        description="No applied jobs yet. Go to Jobs and click 'Mark as Applied' on a job you submitted."
                         ctaLabel="Browse jobs"
                         ctaTo="/jobs"
                     />
+                ) : visibleItems.length === 0 ? (
+                    <div className="surface-card" role="status">
+                        <p>No applied jobs match the selected filter.</p>
+                        <button
+                            type="button"
+                            className="button secondary-button"
+                            onClick={() => setBucketFilter('all')}
+                        >
+                            Show all
+                        </button>
+                    </div>
                 ) : (
-                    <section className="jobs-list" aria-label="Application submissions">
-                        {filteredSubmissions.map((sub) => {
-                            let hostLabel = String(sub.jobId);
-                            if (sub.applyUrl) {
-                                try {
-                                    hostLabel = new URL(sub.applyUrl).hostname;
-                                } catch {
-                                    hostLabel = sub.applyUrl;
-                                }
+                    <section className="jobs-list" aria-label="Applied jobs list">
+                        {visibleItems.map((item) => {
+                            const job = typeof item.jobId === 'object' && item.jobId !== null ? item.jobId : {};
+                            const rawJobId = String(job._id || item.jobId);
+                            const title = job.role?.title || 'Job application';
+                            const company = job.company?.name || 'Company';
+                            const locText = [job.location?.city, job.location?.region, job.location?.country]
+                                .filter(Boolean)
+                                .join(', ');
+                            const source = item.source || job.source?.name || '';
+                            const applyUrl = item.applyUrl || job.applyUrl || '';
+                            const deadlineStatus = getDeadlineStatus(item.deadlineAt);
+
+                            let deadlineBadge = null;
+                            if (deadlineStatus === 'closing_soon') {
+                                deadlineBadge = (
+                                    <span className="chip badge-red">
+                                        {getLabel(APPLIED_JOB_LABELS, 'closing_soon', 'Closing soon')}
+                                    </span>
+                                );
+                            } else if (deadlineStatus === 'expired') {
+                                deadlineBadge = (
+                                    <span className="chip muted-text">
+                                        {getLabel(APPLIED_JOB_LABELS, 'expired', 'Expired')}
+                                    </span>
+                                );
+                            } else if (item.deadlineAt) {
+                                deadlineBadge = (
+                                    <span className="chip">
+                                        {getLabel(APPLIED_JOB_LABELS, 'open', 'Open')}
+                                    </span>
+                                );
                             }
-                            const avatarLetter = hostLabel.replace(/^www\./, '').charAt(0).toUpperCase() || 'A';
 
                             return (
-                                <article className="surface-card job-card" key={sub._id || `${sub.jobId}-${sub.attemptNumber}`}>
+                                <article className="surface-card job-card" key={item._id || rawJobId}>
                                     <div className="job-card__header">
-                                        <div className="badge-row" style={{ alignItems: 'flex-start' }}>
-                                            <span className="company-avatar" aria-hidden="true">{avatarLetter}</span>
-                                            <div>
-                                                <h2>{hostLabel}</h2>
-                                                <p className="muted-text">
-                                                    {sub.ats ? `Portal: ${getLabel(ATS_LABELS, sub.ats, 'Standard portal')}` : 'External application'}
-                                                </p>
-                                                {sub.applyUrl && (
-                                                    <a href={sub.applyUrl} target="_blank" rel="noopener noreferrer" className="muted-text">
-                                                        {sub.applyUrl}
-                                                    </a>
-                                                )}
-                                            </div>
+                                        <div>
+                                            <h2>{title}</h2>
+                                            <p className="muted-text">
+                                                {company}
+                                                {locText ? ` · ${locText}` : ''}
+                                                {source ? ` · ${source}` : ''}
+                                            </p>
+                                            <p className="muted-text">
+                                                {item.appliedAt
+                                                    ? `Applied on ${new Date(item.appliedAt).toLocaleDateString()}`
+                                                    : ''}
+                                                {item.deadlineAt
+                                                    ? ` · Deadline: ${new Date(item.deadlineAt).toLocaleDateString()}`
+                                                    : ''}
+                                            </p>
                                         </div>
-                                        <span className={`chip ${getStatusBadgeClass(sub.status)}`}>
-                                            {getLabel(SUBMISSION_STATUS_LABELS, sub.status, 'In progress')}
-                                        </span>
+                                        <div className="badge-row">
+                                            {deadlineBadge}
+                                        </div>
                                     </div>
-
-                                    {sub.status === 'submitted' && (
-                                        <div className="action-row" style={{ margin: '0.5rem 0' }}>
-                                            {sub.submission?.confirmationId && (
-                                                <span className="chip">
-                                                    Confirmation ID: <strong>{sub.submission.confirmationId}</strong>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Copy confirmation ID"
-                                                        onClick={() => navigator.clipboard?.writeText(sub.submission.confirmationId)}
-                                                        style={{ background: 'none', border: 'none', color: 'inherit', marginLeft: '6px', cursor: 'pointer' }}
-                                                    >
-                                                        <IconCopy size={12} />
-                                                    </button>
-                                                </span>
-                                            )}
-                                            {sub.submission?.submittedAt && (
-                                                <span className="muted-text">
-                                                    Submitted: {new Date(sub.submission.submittedAt).toLocaleString()}
-                                                </span>
-                                            )}
-                                            {sub.submission?.confirmationUrl && (
-                                                <a href={sub.submission.confirmationUrl} target="_blank" rel="noopener noreferrer">
-                                                    View confirmation page
-                                                </a>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {sub.status === 'failed' && sub.error && (
-                                        <p className="error-text">
-                                            {sub.error.code
-                                                ? getErrorLabel(sub.error.code, sub.error.message)
-                                                : sub.error.message}
-                                        </p>
-                                    )}
-
-                                    {sub.status === 'manual_action_required' && (
-                                        <div className="warning-banner">
-                                            {formatBlockers(sub.detection)}
-                                        </div>
-                                    )}
-
-                                    {Array.isArray(sub.screenshots) && sub.screenshots.length > 0 && (
-                                        <div style={{ marginTop: '0.5rem' }}>
-                                            {sub.screenshots.map((shot, idx) => (
-                                                <div className="action-row" key={`${shot.stage}-${idx}`} style={{ marginTop: '0.3rem' }}>
-                                                    <p className="muted-text">
-                                                        Screenshot captured: {getLabel(SCREENSHOT_STAGE_LABELS, shot.stage, 'Captured')} ({shot.capturedAt})
-                                                    </p>
-                                                    <button
-                                                        type="button"
-                                                        className="button secondary-button"
-                                                        onClick={() => handleViewScreenshot(sub.jobId, shot.stage)}
-                                                    >
-                                                        View screenshot
-                                                    </button>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    {sub.status === 'awaiting_approval' && (
-                                        <div style={{ marginTop: '0.75rem' }}>
-                                            <Link className="button primary-button" to={`/applications/${sub.jobId}`}>
-                                                Review &amp; Approve
-                                            </Link>
-                                        </div>
-                                    )}
+                                    <div className="action-row">
+                                        {applyUrl && (
+                                            <a
+                                                className="button secondary-button"
+                                                href={applyUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                Open job <IconExternalLink size={14} />
+                                            </a>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="button secondary-button"
+                                            disabled={removingId === rawJobId}
+                                            onClick={() => handleRemove(rawJobId)}
+                                        >
+                                            <IconTrash size={14} />{' '}
+                                            {removingId === rawJobId ? 'Removing...' : 'Remove from applied'}
+                                        </button>
+                                    </div>
                                 </article>
                             );
                         })}
@@ -279,12 +246,12 @@ function AppliedJobsPage() {
                 )}
 
                 {pagination.totalPages > 1 && (
-                    <nav className="pagination-row" aria-label="Applications pagination">
+                    <nav className="pagination-row" aria-label="Applied jobs pagination">
                         <button
                             type="button"
                             className="button secondary-button"
                             disabled={pagination.page <= 1}
-                            onClick={() => loadSubmissions(pagination.page - 1)}
+                            onClick={() => loadData(pagination.page - 1)}
                         >
                             Previous
                         </button>
@@ -295,33 +262,11 @@ function AppliedJobsPage() {
                             type="button"
                             className="button secondary-button"
                             disabled={pagination.page >= pagination.totalPages}
-                            onClick={() => loadSubmissions(pagination.page + 1)}
+                            onClick={() => loadData(pagination.page + 1)}
                         >
                             Next
                         </button>
                     </nav>
-                )}
-
-                {activeScreenshot && (
-                    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Screenshot preview">
-                        <div className="surface-card modal-card" style={{ width: 'min(100%, 720px)' }}>
-                            <div className="job-card__header">
-                                <h2>Screenshot: {getLabel(SCREENSHOT_STAGE_LABELS, activeScreenshot.stage, activeScreenshot.stage)}</h2>
-                                <button
-                                    type="button"
-                                    className="button secondary-button"
-                                    onClick={closeScreenshotModal}
-                                >
-                                    Close
-                                </button>
-                            </div>
-                            <img
-                                src={activeScreenshot.url}
-                                alt={`Screenshot ${activeScreenshot.stage}`}
-                                style={{ width: '100%', borderRadius: '0.5rem', marginTop: '0.75rem' }}
-                            />
-                        </div>
-                    </div>
                 )}
             </div>
         </main>

@@ -125,6 +125,17 @@ test('scoreLocation scores remote, city, country, mismatch, and missing location
     assert.equal(scoreLocation({ personalInfo: { location: null } }, { location: { city: 'Berlin', remote: false } }), 50);
 });
 
+test('preferred location scores India-profile India-job higher than USA-job', () => {
+    const profile = { personalInfo: { location: 'Pune, India' } };
+    const preferences = {
+        preferredLocation: { country: 'India', city: 'Pune', remoteOnly: false }
+    };
+    const indiaJob = { location: { city: 'Pune', country: 'India', remote: false } };
+    const usaJob = { location: { city: 'Austin', country: 'USA', remote: false } };
+
+    assert.ok(scoreLocation(profile, indiaJob, preferences) > scoreLocation(profile, usaJob, preferences));
+});
+
 // --- 5. scorePreferences & computeScore Tests ---
 
 test('scorePreferences returns zero weight when undefined and computeScore redistributes weights', () => {

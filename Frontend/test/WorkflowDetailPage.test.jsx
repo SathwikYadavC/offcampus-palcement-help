@@ -32,7 +32,7 @@ describe('WorkflowDetailPage', () => {
             }
         });
         workflowApi.resumeWorkflow.mockResolvedValue({
-            state: { currentStep: 'submission_approval', steps: [], artifacts: {} }
+            state: { currentStep: 'completed', steps: [], artifacts: {} }
         });
         workflowApi.cancelWorkflow.mockResolvedValue({
             state: { currentStep: 'completed', steps: [], artifacts: {} }

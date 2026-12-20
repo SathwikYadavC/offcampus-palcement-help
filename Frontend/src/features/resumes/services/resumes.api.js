@@ -19,6 +19,14 @@ export async function downloadResumePdf(jobId) {
     return response.data;
 }
 
+export async function generateTailoredResume(jobId) {
+    const response = await api.post('/api/agents/resume-optimization/generate', {
+        jobId,
+        useMatch: true
+    });
+    return response.data;
+}
+
 export async function deleteResume(jobId) {
     const response = await api.delete(`/api/agents/resume-optimization/${jobId}`);
     return response.data;

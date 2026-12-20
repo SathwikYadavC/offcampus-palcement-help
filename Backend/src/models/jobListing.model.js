@@ -55,6 +55,7 @@ const jobListingSchema = new mongoose.Schema({
         }
     },
     postedAt: { type: String },
+    deadlineAt: { type: String },
     applyUrl: { type: String, required: true, trim: true },
     sourceUrl: { type: String, required: true, trim: true },
     salary: {

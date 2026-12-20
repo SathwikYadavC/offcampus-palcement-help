@@ -22,31 +22,25 @@ function deriveRunStatus(state) {
     if (step === 'error') return 'error';
     if (step === 'user_input') return 'awaiting_user_input';
     if (step === 'human_approval') return 'awaiting_approval';
-    if (step === 'ready_to_submit' || step === 'completed') return 'completed';
+    if (step === 'completed') return 'completed';
     return 'running';
 }
 
 function isTerminalStep(step) {
-    return step === 'ready_to_submit' || step === 'completed' || step === 'error';
+    return step === 'completed' || step === 'error';
 }
 
 function sanitizeWorkflowState(state) {
     if (!state || typeof state !== 'object') return state;
-    const { input, submission, ...rest } = state;
+    const { input, ...rest } = state;
     let sanitizedInput;
     if (input && typeof input === 'object') {
         const { resumeText: _r, selfDescription: _s, ...safeInput } = input;
         sanitizedInput = safeInput;
     }
-    let sanitizedSubmission;
-    if (submission && typeof submission === 'object') {
-        const { approvalToken: _tok, ...safeSubmission } = submission;
-        sanitizedSubmission = safeSubmission;
-    }
     return {
         ...rest,
-        ...(sanitizedInput ? { input: sanitizedInput } : {}),
-        ...(sanitizedSubmission ? { submission: sanitizedSubmission } : {})
+        ...(sanitizedInput ? { input: sanitizedInput } : {})
     };
 }
 
@@ -66,13 +60,12 @@ async function syncRunSummary(threadId, userId, state, workflowRunModel = Workfl
         },
         { upsert: true, new: true }
     );
-    if (status === 'completed' && state.submission?.status === 'submitted') {
+    if (status === 'completed') {
         try {
             await emitEvent('workflow.completed', {
                 threadId,
                 userId: String(userId),
                 jobId: state.jobId ? String(state.jobId) : null,
-                submissionId: state.submission?.submissionId ? String(state.submission.submissionId) : null,
                 status
             });
         } catch (err) {
@@ -104,8 +97,6 @@ async function readSnapshotState(graph, threadId) {
         values.currentStep = 'user_input';
     } else if (nextNodes.includes('humanApproval')) {
         values.currentStep = 'human_approval';
-    } else if (nextNodes.includes('submissionApproval')) {
-        values.currentStep = 'submission_approval';
     }
     return values;
 }

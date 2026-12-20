@@ -54,15 +54,15 @@ function LandingPage() {
                         Find the right jobs. <span>Tailor your resume.</span> Apply with confidence.
                     </h1>
                     <p className="hero-subhead">
-                        ApplyMate AI turns your resume into a verified profile, scores opportunities against
-                        your skills, and prepares grounded applications with human approval at every step.
+                        ApplyMate AI turns your resume into a profile, finds relevant opportunities, scores
+                        them against your skills, and helps you prepare tailored application materials.
                     </p>
                     <div className="hero-actions">
                         <Link className="button primary-button" to="/signup">Get started — it&apos;s free</Link>
                         <a className="button secondary-button" href="#how-it-works">See how it works</a>
                     </div>
                     <p className="muted-text" style={{ marginTop: '0.85rem', fontSize: '0.85rem' }}>
-                        No credit card required · Human approval before every submission
+                        No credit card required · You stay in control of every application
                     </p>
 
                     <div className="surface-card landing-hero-preview" aria-hidden="true">
@@ -97,7 +97,7 @@ function LandingPage() {
 
                 <section id="how-it-works" className="surface-card how-it-works" aria-label="How it works">
                     <p className="section-label">HOW IT WORKS</p>
-                    <h2>Four steps from PDF to verified submission</h2>
+                    <h2>From resume to a tailored application</h2>
                     <ol className="steps-list grid-auto" style={{ marginTop: '1rem' }}>
                         {STEPS.map((step, index) => (
                             <li key={step.title} style={{ alignItems: 'flex-start', flexDirection: 'column', gap: '0.35rem' }}>

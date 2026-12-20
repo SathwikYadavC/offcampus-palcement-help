@@ -16,7 +16,6 @@ function StatusStrip({
     jobsCount = null,
     unscoredCount = 0,
     matchesCount = 0,
-    pendingApprovals = 0,
     activeWorkflow = null
 }) {
     const items = [];
@@ -44,21 +43,12 @@ function StatusStrip({
         });
     }
 
-    if (matchesCount > 0 && pendingApprovals === 0) {
+    if (matchesCount > 0) {
         items.push({
             key: 'matches',
             label: `${matchesCount} matches ready to review`,
             to: '/jobs',
             cta: 'Review matches'
-        });
-    }
-
-    if (pendingApprovals > 0) {
-        items.push({
-            key: 'approvals',
-            label: `${pendingApprovals} applications waiting for your approval`,
-            to: '/applications',
-            cta: 'Review approvals'
         });
     }
 

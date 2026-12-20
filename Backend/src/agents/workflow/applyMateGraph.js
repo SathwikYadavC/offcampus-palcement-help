@@ -8,10 +8,6 @@ const { resumeOptimizationNode } = require('./nodes/resumeOptimizationNode');
 const { applicationPreparationNode } = require('./nodes/applicationPreparationNode');
 const { waitForUserInputNode } = require('./nodes/waitForUserInputNode');
 const { humanApprovalNode } = require('./nodes/humanApprovalNode');
-const { submissionNode } = require('./nodes/submissionNode');
-const { submissionApprovalNode } = require('./nodes/submissionApprovalNode');
-const { submissionVerificationNode } = require('./nodes/submissionVerificationNode');
-const { manualActionNode } = require('./nodes/manualActionNode');
 const { errorNode } = require('./nodes/errorNode');
 
 function buildApplyMateGraph(checkpointer = null) {
@@ -23,10 +19,6 @@ function buildApplyMateGraph(checkpointer = null) {
         .addNode('applicationPreparation', applicationPreparationNode)
         .addNode('waitForUserInput', waitForUserInputNode)
         .addNode('humanApproval', humanApprovalNode)
-        .addNode('submissionNode', submissionNode)
-        .addNode('submissionApproval', submissionApprovalNode)
-        .addNode('submissionVerification', submissionVerificationNode)
-        .addNode('manualAction', manualActionNode)
         .addNode('errorHandler', errorNode)
         .addEdge(START, 'resumeIntelligence')
         .addConditionalEdges('resumeIntelligence', (state) => (
@@ -49,21 +41,7 @@ function buildApplyMateGraph(checkpointer = null) {
             return 'humanApproval';
         })
         .addEdge('waitForUserInput', 'humanApproval')
-        .addConditionalEdges('humanApproval', (state) => (
-            state.approvalDecision === 'approved' ? 'submissionNode' : END
-        ))
-        .addConditionalEdges('submissionNode', (state) => {
-            if (state.error) return 'errorHandler';
-            if (state.currentStep === 'manual_action_required') return 'manualAction';
-            return 'submissionApproval';
-        })
-        .addConditionalEdges('submissionApproval', (state) => {
-            if (state.error) return 'errorHandler';
-            if (state.submission?.status === 'aborted') return END;
-            return 'submissionVerification';
-        })
-        .addEdge('submissionVerification', END)
-        .addEdge('manualAction', END)
+        .addEdge('humanApproval', END)
         .addEdge('errorHandler', END);
 
     return checkpointer ? graph.compile({ checkpointer }) : graph.compile();

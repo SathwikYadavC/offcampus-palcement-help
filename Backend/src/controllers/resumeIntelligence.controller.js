@@ -1,10 +1,19 @@
 const pdfParse = require('pdf-parse');
+const { z } = require('zod');
 const {
     analyzeResume,
     ResumeIntelligenceError
 } = require('../agents/resumeIntelligence.agent');
-const { upsertCandidateProfile } = require('../services/candidateProfile.service');
+const { upsertCandidateProfile, updatePreferredLocation } = require('../services/candidateProfile.service');
 const CandidateProfileModel = require('../models/candidateProfile.model');
+
+const preferredLocationPatchSchema = z.object({
+    preferredLocation: z.object({
+        country: z.string().trim().optional(),
+        city: z.string().trim().optional(),
+        remoteOnly: z.boolean().optional()
+    })
+});
 
 async function extractTextFromPdfBuffer(buffer) {
     const parser = new pdfParse.PDFParse({ data: Uint8Array.from(buffer) });
@@ -31,6 +40,7 @@ function createResumeIntelligenceController({
     extractPdfText = extractTextFromPdfBuffer,
     analyzeResumeFn = analyzeResume,
     upsertProfileFn = upsertCandidateProfile,
+    updatePreferredLocationFn = updatePreferredLocation,
     candidateProfileModel = CandidateProfileModel
 } = {}) {
     async function analyzeResumeController(req, res) {
@@ -144,9 +154,53 @@ function createResumeIntelligenceController({
         }
     }
 
+    async function updatePreferredLocationController(req, res) {
+        if (!req.user?.id) {
+            return res.status(401).json({
+                success: false,
+                message: 'Authentication required'
+            });
+        }
+
+        const parsed = preferredLocationPatchSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return res.status(400).json({
+                success: false,
+                message: 'Invalid preferred location.',
+                errors: parsed.error.flatten()
+            });
+        }
+
+        try {
+            const profile = await updatePreferredLocationFn({
+                userId: req.user.id,
+                preferredLocation: parsed.data.preferredLocation,
+                candidateProfileModel
+            });
+            if (!profile) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'Candidate profile not found'
+                });
+            }
+
+            return res.status(200).json({
+                success: true,
+                profile
+            });
+        } catch (error) {
+            console.error('Failed to update preferred location:', error.message);
+            return res.status(500).json({
+                success: false,
+                message: 'Could not update preferred location.'
+            });
+        }
+    }
+
     return {
         analyzeResumeController,
-        getCandidateProfileController
+        getCandidateProfileController,
+        updatePreferredLocationController
     };
 }
 
@@ -156,5 +210,6 @@ module.exports = {
     createResumeIntelligenceController,
     extractTextFromPdfBuffer,
     analyzeResumeController: defaultController.analyzeResumeController,
-    getCandidateProfileController: defaultController.getCandidateProfileController
+    getCandidateProfileController: defaultController.getCandidateProfileController,
+    updatePreferredLocationController: defaultController.updatePreferredLocationController
 };

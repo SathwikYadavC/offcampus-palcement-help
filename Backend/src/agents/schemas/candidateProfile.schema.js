@@ -56,7 +56,12 @@ const candidateProfileSchema = z.object({
     projects: z.array(projectItemSchema).default([]),
     certifications: stringList,
     missingFields: stringList,
-    confidence: z.number().min(0).max(1)
+    confidence: z.number().min(0).max(1),
+    preferredLocation: z.object({
+        country: z.string().trim().optional(),
+        city: z.string().trim().optional(),
+        remoteOnly: z.boolean().optional()
+    }).optional()
 });
 
 function emptyToNull(value) {

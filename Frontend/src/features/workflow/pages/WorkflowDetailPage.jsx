@@ -12,7 +12,6 @@ import { IconArrowLeft, IconBriefcase, IconDocument, IconUser } from '../../../c
 import {
     STEP_EXECUTION_STATUS_LABELS,
     WORKFLOW_STEP_LABELS,
-    getErrorLabel,
     getLabel
 } from '../../shared/labels.js';
 
@@ -137,7 +136,7 @@ function WorkflowDetailPage() {
                         <h2>Workflow Error</h2>
                         <p className="error-text">
                             [{getLabel(WORKFLOW_STEP_LABELS, state.error.step, 'Workflow')}]{' '}
-                            {state.error.code ? getErrorLabel(state.error.code, state.error.message) : state.error.message}
+                            {state.error.message}
                         </p>
                     </section>
                 )}
@@ -166,7 +165,7 @@ function WorkflowDetailPage() {
 
                 {state.currentStep === 'human_approval' && (
                     <section className="surface-card gate-card--primary" style={{ marginBottom: '1rem' }}>
-                        <h2>Gate 1 — Human Approval Required</h2>
+                        <h2>Review and approve application preparation</h2>
                         <div className="action-row" style={{ marginTop: '0.75rem' }}>
                             <button
                                 type="button"
@@ -183,30 +182,6 @@ function WorkflowDetailPage() {
                                 disabled={busy}
                             >
                                 Reject
-                            </button>
-                        </div>
-                    </section>
-                )}
-
-                {state.currentStep === 'submission_approval' && (
-                    <section className="surface-card gate-card--amber" style={{ marginBottom: '1rem' }}>
-                        <h2>Gate 2 — Submission Approval Required</h2>
-                        <div className="action-row" style={{ marginTop: '0.75rem' }}>
-                            <button
-                                type="button"
-                                className="button primary-button"
-                                onClick={() => handleResume({ submissionDecision: 'submit' })}
-                                disabled={busy}
-                            >
-                                Submit
-                            </button>
-                            <button
-                                type="button"
-                                className="button secondary-button"
-                                onClick={() => handleResume({ submissionDecision: 'abort' })}
-                                disabled={busy}
-                            >
-                                Abort
                             </button>
                         </div>
                     </section>
@@ -234,18 +209,13 @@ function WorkflowDetailPage() {
                             </Link>
                         )}
                         {artifacts.jobMatchId && state.jobId && (
-                            <Link className="quick-link-card badge-row" to={`/applications/${state.jobId}`}>
+                            <Link className="quick-link-card badge-row" to="/jobs">
                                 <IconBriefcase size={15} /> Job Match
                             </Link>
                         )}
                         {artifacts.tailoredResumeId && (
                             <Link className="quick-link-card badge-row" to="/resumes">
                                 <IconDocument size={15} /> Tailored Resume
-                            </Link>
-                        )}
-                        {artifacts.applicationDraftId && state.jobId && (
-                            <Link className="quick-link-card badge-row" to={`/applications/${state.jobId}`}>
-                                <IconDocument size={15} /> Application Draft
                             </Link>
                         )}
                     </div>

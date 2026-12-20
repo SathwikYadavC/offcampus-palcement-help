@@ -11,10 +11,10 @@ import OnboardingPage from "./features/onboarding/pages/OnboardingPage";
 import DashboardPage from "./features/dashboard/pages/DashboardPage";
 import JobsPage from "./features/jobs/pages/JobsPage";
 import MyResumesPage from "./features/resumes/pages/MyResumesPage";
-import AppliedJobsPage from "./features/applications/pages/AppliedJobsPage";
-import ApplicationReviewPage from "./features/applications/pages/ApplicationReviewPage";
 import WorkflowListPage from "./features/workflow/pages/WorkflowListPage";
 import WorkflowDetailPage from "./features/workflow/pages/WorkflowDetailPage";
+import ManualApplyPage from "./features/manual-apply/pages/ManualApplyPage";
+import AppliedJobsPage from "./features/applications/pages/AppliedJobsPage";
 
 export const router = createBrowserRouter([
     {
@@ -49,16 +49,16 @@ export const router = createBrowserRouter([
                 element: <ProtectedRoute requireProfile><JobsPage /></ProtectedRoute>
             },
             {
+                path: "/apply/manual",
+                element: <ProtectedRoute requireProfile><ManualApplyPage /></ProtectedRoute>
+            },
+            {
                 path: "/resumes",
                 element: <ProtectedRoute requireProfile><MyResumesPage /></ProtectedRoute>
             },
             {
                 path: "/applications",
                 element: <ProtectedRoute requireProfile><AppliedJobsPage /></ProtectedRoute>
-            },
-            {
-                path: "/applications/:jobId",
-                element: <ProtectedRoute requireProfile><ApplicationReviewPage /></ProtectedRoute>
             },
             {
                 path: "/workflow",

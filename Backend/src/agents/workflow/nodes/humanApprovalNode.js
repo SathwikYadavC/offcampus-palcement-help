@@ -15,7 +15,7 @@ async function humanApprovalNode(state) {
     return {
         approvalDecision,
         approvalNotes: decision?.approvalNotes,
-        currentStep: approved ? 'ready_to_submit' : 'completed',
+        currentStep: 'completed',
         error: undefined,
         steps: [{
             step: 'human_approval',

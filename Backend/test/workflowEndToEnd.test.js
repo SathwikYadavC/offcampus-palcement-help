@@ -10,11 +10,9 @@ const { matchJobs } = require('../src/agents/jobMatching.agent');
 const { optimizeResume } = require('../src/agents/resumeOptimization.agent');
 const { buildApplicationDraft } = require('../src/agents/applicationPreparation.agent');
 
-test('End-to-end workflow: start -> match -> optimize -> prepare -> Gate 1 -> form-prep -> Gate 2 -> submit + duplicate prevention', async (t) => {
+test('End-to-end workflow prepares a tailored application and completes after user review', async (t) => {
     const checkpointer = createInMemoryCheckpointer();
     const graph = buildApplyMateGraph(checkpointer);
-    const submittedPairs = new Set();
-    let submitExternalCalls = 0;
 
     const mockProfile = {
         _id: 'prof_1',
@@ -95,34 +93,6 @@ test('End-to-end workflow: start -> match -> optimize -> prepare -> Gate 1 -> fo
             const draft = await buildApplicationDraft(mockProfile, mockJob, { _id: 'match_1', score: 92, jobSkillsSource: 'deterministic' }, { _id: 'tr_1', pdf: { path: 'uploads/tr_1.pdf' } }, {}, mockAi);
             return { _id: 'draft_1', ...draft, userInputRequired: [] };
         },
-        automateApplication: async (uid, jid) => {
-            if (submittedPairs.has(`${uid}:${jid}`)) {
-                const err = new Error('Application has already been submitted for this job.');
-                err.code = 'DUPLICATE_SUBMISSION';
-                throw err;
-            }
-            return {
-                status: 'awaiting_approval',
-                approvalToken: 'e2e_token_1',
-                filledFields: ['email', 'fullName'],
-                unfilledFields: [],
-                submission: { _id: 'sub_1', ats: 'greenhouse', status: 'awaiting_approval' }
-            };
-        },
-        submitApprovedApplication: async (uid, jid) => {
-            if (submittedPairs.has(`${uid}:${jid}`)) {
-                const err = new Error('Duplicate submission');
-                err.code = 'DUPLICATE_SUBMISSION';
-                throw err;
-            }
-            submittedPairs.add(`${uid}:${jid}`);
-            submitExternalCalls += 1;
-            return {
-                _id: 'sub_1',
-                status: 'submitted',
-                submission: { confirmationId: 'E2E-CONF-1' }
-            };
-        }
     };
 
     const mockRunModel = { async findOneAndUpdate() { return {}; } };
@@ -143,7 +113,7 @@ test('End-to-end workflow: start -> match -> optimize -> prepare -> Gate 1 -> fo
     t.after(() => server.close());
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-    // 1. Start workflow -> interrupts at Gate 1 (human_approval)
+    // Start workflow -> pauses for user review after preparing the application draft.
     const startRes = await fetch(`${baseUrl}/api/agents/workflow/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -157,42 +127,15 @@ test('End-to-end workflow: start -> match -> optimize -> prepare -> Gate 1 -> fo
     assert.ok(startBody.state.artifacts.tailoredResumeId);
     assert.ok(startBody.state.artifacts.applicationDraftId);
 
-    // 2. Gate 1 approved -> interrupts at Gate 2 (submission_approval)
-    const gate1Res = await fetch(`${baseUrl}/api/agents/workflow/${startBody.threadId}/resume`, {
+    // User review completes workflow preparation; it does not submit externally.
+    const approvalRes = await fetch(`${baseUrl}/api/agents/workflow/${startBody.threadId}/resume`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ approvalDecision: 'approved' })
     });
-    const gate1Body = await gate1Res.json();
-    assert.equal(gate1Res.status, 200);
-    assert.equal(gate1Body.state.currentStep, 'submission_approval');
-
-    // 3. Gate 2 submit -> completed + submitted
-    const gate2Res = await fetch(`${baseUrl}/api/agents/workflow/${startBody.threadId}/resume`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ submissionDecision: 'submit' })
-    });
-    const gate2Body = await gate2Res.json();
-    assert.equal(gate2Res.status, 200);
-    assert.equal(gate2Body.state.currentStep, 'completed');
-    assert.equal(gate2Body.state.submission.status, 'submitted');
-    assert.equal(submitExternalCalls, 1);
-
-    // 4. Duplicate attempt for same (user_1, job_1) -> duplicate check triggers, submitExternalCalls stays 1
-    const dupStartRes = await fetch(`${baseUrl}/api/agents/workflow/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jobId: 'job_1' })
-    });
-    const dupStartBody = await dupStartRes.json();
-    const dupGate1Res = await fetch(`${baseUrl}/api/agents/workflow/${dupStartBody.threadId}/resume`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ approvalDecision: 'approved' })
-    });
-    const dupGate1Body = await dupGate1Res.json();
-    assert.equal(dupGate1Body.state.currentStep, 'error');
-    assert.equal(dupGate1Body.state.error.code, 'DUPLICATE_SUBMISSION');
-    assert.equal(submitExternalCalls, 1);
+    const approvalBody = await approvalRes.json();
+    assert.equal(approvalRes.status, 200);
+    assert.equal(approvalBody.state.currentStep, 'completed');
+    assert.equal(approvalBody.state.artifacts.applicationDraftId, 'draft_1');
+    assert.equal(approvalBody.state.submission, undefined);
 });

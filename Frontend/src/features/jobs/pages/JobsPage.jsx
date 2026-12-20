@@ -1,84 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { discoverJobs, listJobs, listSubmissions } from '../services/jobs.api.js';
+import { discoverJobs, listJobs } from '../services/jobs.api.js';
 import { listMatches, runMatching } from '../../matching/services/matching.api.js';
+import { getCandidateProfile } from '../../resume-intelligence/services/resumeIntelligence.api.js';
+import { listAppliedJobs, markJobApplied } from '../../applications/services/appliedJobs.api.js';
+import { generateTailoredResume } from '../../resumes/services/resumes.api.js';
 import ProgressCard from '../../../components/ProgressCard.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import SkeletonCard from '../../../components/SkeletonCard.jsx';
 import EmptyState from '../../../components/EmptyState.jsx';
 import { IconCheck, IconExternalLink, IconRefresh, IconSearch, IconX } from '../../../components/icons.jsx';
 import {
-    ATS_LABELS,
     JOB_SKILLS_SOURCE_LABELS,
     MATCH_TIER_LABELS,
     SKILLS_EXTRACTION_SOURCE_LABELS,
+    LOCATION_FILTER_LABELS,
     getLabel
 } from '../../shared/labels.js';
-
-const MANUAL_ATS_SET = new Set(['workday', 'ashby', 'smartrecruiters', 'unknown', 'generic']);
-
-/**
- * Derives manual-apply status using explicit job.ats (if present), host
- * heuristics from applyUrl, and the latest ApplicationSubmission status.
- */
-export function evaluateManualApplyWarning(job, submission) {
-    if (submission) {
-        const blockers = submission.detection || {};
-        const hasBlocker = Boolean(
-            blockers.captcha || blockers.otp || blockers.loginWall || blockers.twoFactor || blockers.antiBot
-        );
-        if (submission.status === 'manual_action_required' && hasBlocker) {
-            return {
-                warn: true,
-                message: 'Manual application required — safety blocker detected on this portal.'
-            };
-        }
-        if (submission.status === 'failed' && submission.error?.code === 'SUBMISSION_UNVERIFIED') {
-            return {
-                warn: true,
-                message: 'Previous submission could not be verified — please verify or apply manually.'
-            };
-        }
-    }
-
-    if (job?.ats && MANUAL_ATS_SET.has(job.ats)) {
-        const atsName = getLabel(ATS_LABELS, job.ats, 'This portal');
-        return {
-            warn: true,
-            message: `${atsName} requires manual application on the company portal.`
-        };
-    }
-
-    if (!job?.ats && job?.applyUrl) {
-        let host = '';
-        try {
-            host = new URL(job.applyUrl).hostname.toLowerCase();
-        } catch {
-            host = '';
-        }
-
-        if (host.includes('boards.greenhouse.io') || host.includes('jobs.lever.co')) {
-            return { warn: false, message: '' };
-        }
-        if (
-            host.includes('workday.com') ||
-            host.includes('myworkdayjobs.com') ||
-            host.includes('ashbyhq.com') ||
-            host.includes('smartrecruiters.com')
-        ) {
-            return {
-                warn: true,
-                message: 'This ATS requires manual application on the company portal.'
-            };
-        }
-        return {
-            warn: true,
-            message: 'Auto-apply may not work for this site — you can try, but you may need to apply manually.'
-        };
-    }
-
-    return { warn: false, message: '' };
-}
 
 function getExtractionBadge(source, map = SKILLS_EXTRACTION_SOURCE_LABELS) {
     const label = getLabel(map, source, getLabel(map, 'deterministic', 'Explicitly required'));
@@ -136,7 +74,6 @@ function deriveSourceLabel(source) {
 function JobsPage() {
     const [jobs, setJobs] = useState([]);
     const [matches, setMatches] = useState([]);
-    const [submissionsByJob, setSubmissionsByJob] = useState({});
     const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
     const [loading, setLoading] = useState(true);
     const [discovering, setDiscovering] = useState(false);
@@ -146,35 +83,42 @@ function JobsPage() {
     const [scoringJobId, setScoringJobId] = useState('');
     const [hasDiscovered, setHasDiscovered] = useState(false);
     const [discoverySummary, setDiscoverySummary] = useState(null);
-    const [skippedJobs, setSkippedJobs] = useState(() => new Set());
     const [tierFilter, setTierFilter] = useState('all');
-    const [manualOnlyFilter, setManualOnlyFilter] = useState(false);
     const [sourceFilter, setSourceFilter] = useState('all');
     const [sortBy, setSortBy] = useState('best');
     const [error, setError] = useState('');
+    const [preferredLocation, setPreferredLocation] = useState(null);
+    const [locationFilter, setLocationFilter] = useState('all');
+    const [customLocation, setCustomLocation] = useState('');
+    const [appliedByJobId, setAppliedByJobId] = useState({});
+    const [tailoringJobId, setTailoringJobId] = useState('');
+    const [tailoredJobIds, setTailoredJobIds] = useState({});
+    const [markingJobId, setMarkingJobId] = useState('');
 
     const loadPage = async (pageNum) => {
         setLoading(true);
         setError('');
         try {
-            const [jobsRes, matchesRes, subRes] = await Promise.all([
+            const [jobsRes, matchesRes, profileRes, appliedRes] = await Promise.all([
                 listJobs({ page: pageNum, limit: 10 }),
                 listMatches({ limit: 200 }).catch(() => ({ matches: [] })),
-                listSubmissions({ limit: 100 }).catch(() => ({ submissions: [] }))
+                getCandidateProfile().catch(() => null),
+                listAppliedJobs({ limit: 200 }).catch(() => ({ items: [] }))
             ]);
 
             setJobs(jobsRes?.jobs || []);
             setMatches(matchesRes?.matches || []);
             setPagination(jobsRes?.pagination || { page: pageNum, limit: 10, total: 0, totalPages: 1 });
-
-            const map = {};
-            for (const sub of subRes?.submissions || []) {
-                const jid = String(sub.jobId);
-                if (!map[jid]) {
-                    map[jid] = sub;
+            setPreferredLocation(profileRes?.data?.candidateProfile?.preferredLocation || null);
+            const appliedMap = {};
+            for (const item of appliedRes?.items || []) {
+                const key = String(item.jobId?._id || item.jobId);
+                if (key) {
+                    appliedMap[key] = item.appliedAt || new Date().toISOString();
                 }
             }
-            setSubmissionsByJob(map);
+            setAppliedByJobId(appliedMap);
+
         } catch (err) {
             setError(err.response?.data?.message || 'Could not load jobs.');
         } finally {
@@ -210,16 +154,32 @@ function JobsPage() {
 
     const visibleSortedJobs = useMemo(() => {
         return jobs
-            .filter((job) => !skippedJobs.has(String(job._id || job.fingerprint)))
             .filter((job) => {
                 const match = matchByJobId.get(String(job._id));
                 const tier = getMatchTier(match).tier;
                 if (tierFilter !== 'all' && tier !== tierFilter) return false;
-                if (manualOnlyFilter) {
-                    const sub = submissionsByJob[String(job._id)];
-                    if (!evaluateManualApplyWarning(job, sub).warn) return false;
-                }
                 if (sourceFilter !== 'all' && deriveSourceLabel(job.source) !== sourceFilter) return false;
+                if (locationFilter === 'remote' && !job.location?.remote) return false;
+                if (locationFilter === 'profile' && preferredLocation) {
+                    const jobLocation = [job.location?.city, job.location?.country]
+                        .filter(Boolean)
+                        .join(' ')
+                        .toLowerCase();
+                    const preferred = [preferredLocation.city, preferredLocation.country]
+                        .filter(Boolean)
+                        .join(' ')
+                        .toLowerCase();
+                    if (preferred && !jobLocation.includes(preferredLocation.city?.toLowerCase()) &&
+                        !jobLocation.includes(preferredLocation.country?.toLowerCase())) return false;
+                }
+                if (locationFilter === 'custom' && customLocation.trim()) {
+                    const haystack = [
+                        job.location?.city,
+                        job.location?.region,
+                        job.location?.country
+                    ].filter(Boolean).join(' ').toLowerCase();
+                    if (!haystack.includes(customLocation.trim().toLowerCase())) return false;
+                }
                 return true;
             })
             .slice()
@@ -235,7 +195,7 @@ function JobsPage() {
                 const scoreB = typeof matchB?.score === 'number' ? matchB.score : -1;
                 return scoreB - scoreA;
             });
-    }, [jobs, skippedJobs, matchByJobId, tierFilter, manualOnlyFilter, sourceFilter, submissionsByJob, sortBy]);
+    }, [jobs, matchByJobId, tierFilter, sourceFilter, sortBy, preferredLocation, locationFilter, customLocation]);
 
     const handleDiscover = async () => {
         setDiscovering(true);
@@ -293,12 +253,54 @@ function JobsPage() {
         }
     };
 
-    const handleSkipJob = (jobKey) => {
-        setSkippedJobs((prev) => {
-            const next = new Set(prev);
-            next.add(String(jobKey));
-            return next;
-        });
+    const handleTailorResume = async (jobId) => {
+        const id = String(jobId);
+        setTailoringJobId(id);
+        setError('');
+        try {
+            if (!matchByJobId.get(id)) {
+                await runMatching({ jobIds: [jobId], minScore: 0 });
+                const refreshed = await listMatches({ limit: 200 }).catch(() => null);
+                if (refreshed?.matches) {
+                    setMatches(refreshed.matches);
+                }
+            }
+            await generateTailoredResume(jobId);
+            setTailoredJobIds((prev) => ({ ...prev, [id]: true }));
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not tailor resume.');
+        } finally {
+            setTailoringJobId('');
+        }
+    };
+
+    const handleMarkApplied = async (job) => {
+        const id = String(job._id);
+        setMarkingJobId(id);
+        setError('');
+        try {
+            const res = await markJobApplied({
+                jobId: job._id,
+                deadlineAt: job.deadlineAt,
+                source: deriveSourceLabel(job.source),
+                applyUrl: job.applyUrl
+            });
+            setAppliedByJobId((prev) => ({
+                ...prev,
+                [id]: res?.appliedJob?.appliedAt || new Date().toISOString()
+            }));
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not mark job as applied.');
+        } finally {
+            setMarkingJobId('');
+        }
+    };
+
+    const clearJobFilters = () => {
+        setTierFilter('all');
+        setSourceFilter('all');
+        setLocationFilter('all');
+        setCustomLocation('');
     };
 
     const discoverBtn = (
@@ -423,14 +425,51 @@ function JobsPage() {
                             </div>
 
                             <div>
-                                <label className="badge-row" style={{ cursor: 'pointer', fontSize: '0.9rem' }}>
-                                    <input
-                                        type="checkbox"
-                                        checked={manualOnlyFilter}
-                                        onChange={(e) => setManualOnlyFilter(e.target.checked)}
-                                    />
-                                    <span>Manual apply only</span>
-                                </label>
+                                <p className="section-label">LOCATION</p>
+                                <div className="chip-list">
+                                    {[
+                                        { id: 'all', label: LOCATION_FILTER_LABELS.all },
+                                        { id: 'remote', label: LOCATION_FILTER_LABELS.remote },
+                                        ...(preferredLocation ? [{ id: 'profile', label: LOCATION_FILTER_LABELS.profile }] : []),
+                                        { id: 'custom', label: LOCATION_FILTER_LABELS.custom }
+                                    ].map((opt) => (
+                                        <button
+                                            key={opt.id}
+                                            type="button"
+                                            className={`chip${locationFilter === opt.id ? ' badge-green' : ''}`}
+                                            onClick={() => setLocationFilter(opt.id)}
+                                            style={{ cursor: 'pointer' }}
+                                        >
+                                            {opt.label}
+                                        </button>
+                                    ))}
+                                </div>
+                                {locationFilter === 'custom' && (
+                                    <div className="form-field" style={{ marginTop: '0.65rem' }}>
+                                        <label className="form-label" htmlFor="custom-job-location">Custom location</label>
+                                        <div className="badge-row">
+                                            <input
+                                                id="custom-job-location"
+                                                aria-label="Custom location"
+                                                className="form-input"
+                                                value={customLocation}
+                                                onChange={(e) => setCustomLocation(e.target.value)}
+                                                placeholder="Country or city..."
+                                                style={{ height: '36px', padding: '0 0.75rem' }}
+                                            />
+                                            {customLocation && (
+                                                <button
+                                                    type="button"
+                                                    className="button secondary-button"
+                                                    aria-label="Clear custom location"
+                                                    onClick={() => setCustomLocation('')}
+                                                >
+                                                    <IconX size={15} />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
                             </div>
 
                             {sourceSummary.length > 1 && (
@@ -461,7 +500,7 @@ function JobsPage() {
                             )}
                         </aside>
 
-                        <div>
+                        <div className="jobs-results">
                             <div className="jobs-toolbar">
                                 <span className="muted-text">
                                     Showing {visibleSortedJobs.length} of {jobs.length} jobs
@@ -486,11 +525,24 @@ function JobsPage() {
                             </div>
 
                             <section className="jobs-list" aria-label="Discovered jobs">
-                                {visibleSortedJobs.map((job) => {
+                                {visibleSortedJobs.length === 0 ? (
+                                    <div className="surface-card" role="status">
+                                        <p>
+                                            {locationFilter === 'custom' && customLocation.trim()
+                                                ? `No jobs available for '${customLocation.trim()}'.`
+                                                : 'No jobs match your current filters.'}
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className="button secondary-button"
+                                            onClick={clearJobFilters}
+                                        >
+                                            Clear filters
+                                        </button>
+                                    </div>
+                                ) : visibleSortedJobs.map((job) => {
                                     const jobKey = String(job._id || job.fingerprint);
                                     const badge = getExtractionBadge(job.skills?.extractionSource);
-                                    const sub = submissionsByJob[String(job._id)];
-                                    const warning = evaluateManualApplyWarning(job, sub);
                                     const match = matchByJobId.get(String(job._id));
                                     const matchTier = getMatchTier(match);
                                     const locText = [job.location?.city, job.location?.region, job.location?.country]
@@ -505,6 +557,12 @@ function JobsPage() {
                                         ? getExtractionBadge(match.jobSkillsSource, JOB_SKILLS_SOURCE_LABELS)
                                         : null;
                                     const companyInitial = (job.company?.name || 'J').trim().charAt(0).toUpperCase();
+                                    const appliedAt = appliedByJobId[String(job._id)];
+                                    const isClosingSoon = Boolean(
+                                        job.deadlineAt
+                                        && new Date(job.deadlineAt).getTime() - Date.now() < 48 * 60 * 60 * 1000
+                                        && new Date(job.deadlineAt).getTime() > Date.now()
+                                    );
 
                                     return (
                                         <article className="surface-card job-card" key={jobKey}>
@@ -517,9 +575,15 @@ function JobsPage() {
                                                             {job.company?.name}
                                                             {locText ? ` · ${locText}` : ''}
                                                         </p>
+                                                        {job.deadlineAt && (
+                                                            <p className="muted-text">
+                                                                Closes {new Date(job.deadlineAt).toLocaleDateString()}
+                                                            </p>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="badge-row">
+                                                    {isClosingSoon && <span className="chip badge-red">Closing soon</span>}
                                                     {job.location?.remote && <span className="chip">Remote</span>}
                                                     {job.employmentType && <span className="chip">{job.employmentType}</span>}
                                                     {job.experienceLevel && <span className="chip">{job.experienceLevel}</span>}
@@ -581,108 +645,67 @@ function JobsPage() {
                                                 </div>
                                             )}
 
-                                            {warning.warn && (
-                                                <div className="warning-banner" role="note">
-                                                    {warning.message}
+                                            <div className="action-row">
+                                                <button
+                                                    type="button"
+                                                    className="button primary-button"
+                                                    disabled={tailoringJobId === String(job._id)}
+                                                    onClick={() => handleTailorResume(job._id)}
+                                                >
+                                                    {tailoringJobId === String(job._id) ? (
+                                                        <>
+                                                            <span className="spinner" aria-hidden="true" /> Tailoring resume...
+                                                        </>
+                                                    ) : (
+                                                        'Tailor Resume'
+                                                    )}
+                                                </button>
+                                                {appliedAt ? (
+                                                    <span className="chip badge-green">
+                                                        <IconCheck size={14} /> Applied on {new Date(appliedAt).toLocaleDateString()}
+                                                    </span>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        className="button secondary-button"
+                                                        disabled={markingJobId === String(job._id)}
+                                                        onClick={() => handleMarkApplied(job)}
+                                                    >
+                                                        {markingJobId === String(job._id) ? 'Marking...' : 'Mark as Applied'}
+                                                    </button>
+                                                )}
+                                                {!match && (
+                                                    <button
+                                                        type="button"
+                                                        className="button secondary-button"
+                                                        disabled={scoringJobId === String(job._id)}
+                                                        onClick={() => handleScoreJob(job._id)}
+                                                    >
+                                                        {scoringJobId === String(job._id) ? (
+                                                            <>
+                                                                <span className="spinner" aria-hidden="true" /> Scoring...
+                                                            </>
+                                                        ) : (
+                                                            'Score this job'
+                                                        )}
+                                                    </button>
+                                                )}
+                                                <a
+                                                    className="button secondary-button"
+                                                    href={job.applyUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                >
+                                                    Open job <IconExternalLink size={14} />
+                                                </a>
+                                            </div>
+                                            {tailoredJobIds[String(job._id)] && (
+                                                <div className="badge-row" style={{ marginTop: '0.5rem' }}>
+                                                    <Link className="chip badge-green" to="/resumes">
+                                                        Resume ready — go to My Resumes
+                                                    </Link>
                                                 </div>
                                             )}
-
-                                            <div className="apply-prompt">
-                                                {!match ? (
-                                                    <>
-                                                        <span className="muted-text">Not scored yet.</span>
-                                                        <div className="action-row">
-                                                            <button
-                                                                type="button"
-                                                                className="button primary-button"
-                                                                disabled={scoringJobId === String(job._id)}
-                                                                onClick={() => handleScoreJob(job._id)}
-                                                            >
-                                                                {scoringJobId === String(job._id) ? (
-                                                                    <>
-                                                                        <span className="spinner" aria-hidden="true" /> Scoring...
-                                                                    </>
-                                                                ) : (
-                                                                    'Score this job'
-                                                                )}
-                                                            </button>
-                                                            <a
-                                                                className="button secondary-button"
-                                                                href={job.applyUrl}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                            >
-                                                                Open on {job.company?.name || 'company'} site <IconExternalLink size={14} />
-                                                            </a>
-                                                        </div>
-                                                    </>
-                                                ) : match.score < 30 ? (
-                                                    <>
-                                                        <span className="muted-text">Weak match — not recommended.</span>
-                                                        <div className="action-row">
-                                                            <Link
-                                                                className="button secondary-button"
-                                                                to={`/applications/${job._id}`}
-                                                            >
-                                                                Still review
-                                                            </Link>
-                                                            <button
-                                                                type="button"
-                                                                className="button secondary-button"
-                                                                onClick={() => handleSkipJob(jobKey)}
-                                                            >
-                                                                Skip
-                                                            </button>
-                                                            <a
-                                                                className="button secondary-button"
-                                                                href={job.applyUrl}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                            >
-                                                                Open on {job.company?.name || 'company'} site <IconExternalLink size={14} />
-                                                            </a>
-                                                        </div>
-                                                    </>
-                                                ) : (
-                                                    <>
-                                                        <div className="apply-prompt__copy">
-                                                            {match.score < 40 && !warning.warn && (
-                                                                <span className="muted-text">Low match — apply with caution. </span>
-                                                            )}
-                                                            {match.score < 40 && warning.warn && (
-                                                                <span className="muted-text">Low match and manual apply required. </span>
-                                                            )}
-                                                            {match.score >= 40 && warning.warn && (
-                                                                <span className="muted-text">This job requires manual apply. </span>
-                                                            )}
-                                                            <strong>Want to apply?</strong>
-                                                        </div>
-                                                        <div className="action-row">
-                                                            <Link
-                                                                className="button primary-button"
-                                                                to={`/applications/${job._id}`}
-                                                            >
-                                                                {warning.warn ? 'Yes, apply manually' : 'Yes, review application'}
-                                                            </Link>
-                                                            <button
-                                                                type="button"
-                                                                className="button secondary-button"
-                                                                onClick={() => handleSkipJob(jobKey)}
-                                                            >
-                                                                Skip
-                                                            </button>
-                                                            <a
-                                                                className="button secondary-button"
-                                                                href={job.applyUrl}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                            >
-                                                                Open on {job.company?.name || 'company'} site <IconExternalLink size={14} />
-                                                            </a>
-                                                        </div>
-                                                    </>
-                                                )}
-                                            </div>
                                         </article>
                                     );
                                 })}
@@ -691,7 +714,7 @@ function JobsPage() {
                     </div>
                 )}
 
-                {pagination.totalPages > 1 && (
+                {visibleSortedJobs.length > 0 && pagination.totalPages > 1 && (
                     <nav className="pagination-row" aria-label="Jobs pagination">
                         <button
                             type="button"

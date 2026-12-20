@@ -32,6 +32,12 @@ const profileConflictSchema = new mongoose.Schema({
     detectedAt: { type: Date, default: Date.now }
 }, { _id: false });
 
+const preferredLocationSchema = new mongoose.Schema({
+    country: { type: String, default: null, trim: true },
+    city: { type: String, default: null, trim: true },
+    remoteOnly: { type: Boolean, default: false }
+}, { _id: false });
+
 const candidateProfileSchema = new mongoose.Schema({
     user: {
         type: mongoose.Schema.Types.ObjectId,
@@ -61,6 +67,7 @@ const candidateProfileSchema = new mongoose.Schema({
     certifications: { type: [String], default: [] },
     missingFields: { type: [String], default: [] },
     confidence: { type: Number, min: 0, max: 1, default: 0 },
+    preferredLocation: { type: preferredLocationSchema, default: undefined },
     verifiedFields: { type: [String], default: [] },
     conflicts: { type: [profileConflictSchema], default: [] },
     lastAnalyzedAt: { type: Date, default: Date.now }

@@ -127,8 +127,7 @@ async function runMatchingForUser(
         jobs = listed.jobs || [];
     }
 
-    // User model currently has no preferences field; pass undefined (weight 0).
-    const preferences = undefined;
+    const preferences = { preferredLocation: profile.preferredLocation };
 
     const allMatches = await matchJobsFn(profile, jobs, preferences, aiClient);
     const filteredMatches = minScore !== undefined

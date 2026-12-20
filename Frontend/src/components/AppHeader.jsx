@@ -19,6 +19,7 @@ function AppHeader() {
     const navItems = [
         { to: '/dashboard', label: 'Dashboard' },
         { to: '/jobs', label: 'Jobs' },
+        { to: '/apply/manual', label: 'Manual Apply' },
         { to: '/resumes', label: 'My Resumes' },
         { to: '/applications', label: 'Applied Jobs' },
         { to: '/workflow', label: 'Workflow' }

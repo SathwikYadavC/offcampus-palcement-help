@@ -238,6 +238,7 @@ test('persistence updates unverified fields and preserves manually verified fiel
 function createTestServer({ isAuthenticated = true, controllerDeps = {} } = {}) {
     const app = express();
     app.use(cookieParser());
+    app.use(express.json());
 
     const authMiddleware = (req, res, next) => {
         if (!isAuthenticated) {
@@ -254,6 +255,11 @@ function createTestServer({ isAuthenticated = true, controllerDeps = {} } = {}) 
         upload.single('resume'),
         controller.analyzeResumeController
     );
+    app.patch(
+        '/api/agents/resume/profile',
+        authMiddleware,
+        controller.updatePreferredLocationController
+    );
 
     return new Promise((resolve) => {
         const server = app.listen(0, '127.0.0.1', () => {
@@ -269,6 +275,61 @@ test('API rejects unauthenticated request with 401', async (t) => {
 
     const response = await fetch(`${baseUrl}/api/agents/resume/analyze`, { method: 'POST' });
     assert.equal(response.status, 401);
+});
+
+test('PATCH preferred location returns 401 for unauthenticated, 404 for missing profile, and 200 while preserving other fields', async (t) => {
+    const unauth = await createTestServer({ isAuthenticated: false });
+    t.after(() => unauth.server.close());
+    const unauthResponse = await fetch(`${unauth.baseUrl}/api/agents/resume/profile`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ preferredLocation: { country: 'India', city: 'Pune', remoteOnly: true } })
+    });
+    assert.equal(unauthResponse.status, 401);
+
+    const missing = await createTestServer({
+        controllerDeps: {
+            updatePreferredLocationFn: async () => null
+        }
+    });
+    t.after(() => missing.server.close());
+    const missingResponse = await fetch(`${missing.baseUrl}/api/agents/resume/profile`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ preferredLocation: { country: 'India' } })
+    });
+    assert.equal(missingResponse.status, 404);
+
+    const original = {
+        _id: 'prof_1',
+        user: 'user_123',
+        personalInfo: { fullName: 'Rohan Verma', location: 'Pune, India' },
+        summary: 'Do not overwrite',
+        skills: { technical: ['Node.js'] },
+        preferredLocation: null
+    };
+    let updatedPayload = null;
+    const success = await createTestServer({
+        controllerDeps: {
+            updatePreferredLocationFn: async ({ preferredLocation }) => {
+                updatedPayload = preferredLocation;
+                return { ...original, preferredLocation };
+            }
+        }
+    });
+    t.after(() => success.server.close());
+    const successResponse = await fetch(`${success.baseUrl}/api/agents/resume/profile`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+            preferredLocation: { country: 'India', city: 'Pune', remoteOnly: true }
+        })
+    });
+    assert.equal(successResponse.status, 200);
+    const body = await successResponse.json();
+    assert.deepEqual(updatedPayload, { country: 'India', city: 'Pune', remoteOnly: true });
+    assert.equal(body.profile.summary, 'Do not overwrite');
+    assert.deepEqual(body.profile.skills, { technical: ['Node.js'] });
 });
 
 test('API rejects missing PDF with 400', async (t) => {

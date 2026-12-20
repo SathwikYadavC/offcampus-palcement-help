@@ -27,3 +27,8 @@ export async function getCandidateProfile() {
     const response = await api.get('/api/agents/resume/profile');
     return response.data;
 }
+
+export async function updatePreferredLocation(preferredLocation) {
+    const response = await api.patch('/api/agents/resume/profile', { preferredLocation });
+    return response.data;
+}

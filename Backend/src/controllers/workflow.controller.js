@@ -33,10 +33,6 @@ const resumeBodySchema = z.union([
         approvalNotes: z.string().optional()
     }),
     z.object({
-        submissionDecision: z.enum(['submit', 'abort']),
-        approvalNotes: z.string().optional()
-    }),
-    z.object({
         answers: z.array(z.object({
             questionId: z.string().trim().min(1),
             answer: z.string().trim().min(1)

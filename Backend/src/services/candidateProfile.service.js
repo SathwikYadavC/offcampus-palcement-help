@@ -161,7 +161,32 @@ async function syncUserSkills(userId, skills, userModel) {
     await user.save();
 }
 
+async function updatePreferredLocation({
+    userId,
+    preferredLocation,
+    candidateProfileModel = CandidateProfileModel
+}) {
+    if (!userId) {
+        throw new Error('userId is required to update a candidate profile.');
+    }
+
+    const existing = await candidateProfileModel.findOne({ user: userId });
+    if (!existing) {
+        return null;
+    }
+
+    existing.preferredLocation = preferredLocation;
+    return typeof existing.save === 'function'
+        ? existing.save()
+        : candidateProfileModel.findOneAndUpdate(
+            { user: userId },
+            { $set: { preferredLocation } },
+            { new: true }
+        );
+}
+
 module.exports = {
     upsertCandidateProfile,
+    updatePreferredLocation,
     TRACKED_VERIFIED_PATHS
 };

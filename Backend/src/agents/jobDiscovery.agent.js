@@ -10,6 +10,76 @@ const { ALL_KNOWN_SKILLS } = require('./schemas/skillVocabulary');
 const PARSER_VERSION = '1.0.0';
 const MAX_DESCRIPTION_LENGTH = 50000;
 
+const MONTH_MAP = {
+    jan: 0, january: 0,
+    feb: 1, february: 1,
+    mar: 2, march: 2,
+    apr: 3, april: 3,
+    may: 4,
+    jun: 5, june: 5,
+    jul: 6, july: 6,
+    aug: 7, august: 7,
+    sep: 8, sept: 8, september: 8,
+    oct: 9, october: 9,
+    nov: 10, november: 10,
+    dec: 11, december: 11
+};
+
+function buildUtcIsoDate(year, monthIndex, day) {
+    if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31 || year < 1970) {
+        return undefined;
+    }
+    const dt = new Date(Date.UTC(year, monthIndex, day));
+    if (
+        dt.getUTCFullYear() !== year
+        || dt.getUTCMonth() !== monthIndex
+        || dt.getUTCDate() !== day
+    ) {
+        return undefined;
+    }
+    return dt.toISOString();
+}
+
+function extractDeadlineAt(rawText) {
+    if (!rawText || typeof rawText !== 'string') return undefined;
+    const triggerRegex = /\b(?:apply\s+by|deadline|closes\s+on|last\s+date\s+to\s+apply|expires\s+on)\s*:?\s*([^\n.;]+)/gi;
+    let match;
+    while ((match = triggerRegex.exec(rawText)) !== null) {
+        const snippet = match[1].trim();
+
+        const isoMatch = snippet.match(/^(\d{4})-(\d{2})-(\d{2})\b/);
+        if (isoMatch) {
+            const parsed = buildUtcIsoDate(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]));
+            if (parsed) return parsed;
+        }
+
+        const dmySlash = snippet.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+        if (dmySlash) {
+            const parsed = buildUtcIsoDate(Number(dmySlash[3]), Number(dmySlash[2]) - 1, Number(dmySlash[1]));
+            if (parsed) return parsed;
+        }
+
+        const monDayYear = snippet.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\b/);
+        if (monDayYear) {
+            const monthIdx = MONTH_MAP[monDayYear[1].toLowerCase()];
+            if (monthIdx !== undefined) {
+                const parsed = buildUtcIsoDate(Number(monDayYear[3]), monthIdx, Number(monDayYear[2]));
+                if (parsed) return parsed;
+            }
+        }
+
+        const dayMonYear = snippet.match(/^(\d{1,2})\s+([A-Za-z]+),?\s+(\d{4})\b/);
+        if (dayMonYear) {
+            const monthIdx = MONTH_MAP[dayMonYear[2].toLowerCase()];
+            if (monthIdx !== undefined) {
+                const parsed = buildUtcIsoDate(Number(dayMonYear[3]), monthIdx, Number(dayMonYear[1]));
+                if (parsed) return parsed;
+            }
+        }
+    }
+    return undefined;
+}
+
 class JobDiscoveryError extends Error {
     constructor(message, statusCode = 500, code = 'JOB_DISCOVERY_ERROR') {
         super(message);
@@ -345,6 +415,9 @@ async function normalizeListing(rawListing, sourceMeta, { aiClient = null } = {}
     const location = buildLocation(rawListing.location, `${title} ${rawDescription}`);
     const employmentType = inferEmploymentType(rawListing.employmentType || rawListing.job_type, title);
     const experienceLevel = inferExperienceLevel(rawListing.experienceLevel, title, rawDescription);
+    const deadlineAt = rawListing.deadlineAt
+        ? String(rawListing.deadlineAt).trim()
+        : extractDeadlineAt(rawDescription);
 
     const candidate = {
         source: {
@@ -371,6 +444,7 @@ async function normalizeListing(rawListing, sourceMeta, { aiClient = null } = {}
         },
         skills,
         ...(rawListing.postedAt ? { postedAt: String(rawListing.postedAt).trim() } : {}),
+        ...(deadlineAt ? { deadlineAt } : {}),
         applyUrl,
         sourceUrl,
         ...(rawListing.salary ? { salary: rawListing.salary } : {}),
@@ -710,5 +784,6 @@ module.exports = {
     normalizeListing,
     computeFingerprint,
     extractSkillsDeterministically,
+    extractDeadlineAt,
     discoverJobs
 };

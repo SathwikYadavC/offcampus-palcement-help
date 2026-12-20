@@ -29,7 +29,7 @@ describe('StatusStrip', () => {
         expect(screen.getByRole('link', { name: 'Go to Jobs' }).getAttribute('href')).toBe('/jobs');
     });
 
-    it('renders unscored, matches, pending approvals, and active workflow items', () => {
+    it('renders unscored, matches, and active workflow items', () => {
         render(
             <MemoryRouter>
                 <StatusStrip
@@ -37,14 +37,12 @@ describe('StatusStrip', () => {
                     jobsCount={10}
                     unscoredCount={4}
                     matchesCount={6}
-                    pendingApprovals={2}
                     activeWorkflow={{ threadId: 'th_9', currentStep: 'human_approval' }}
                 />
             </MemoryRouter>
         );
 
         expect(screen.getByText('4 jobs ready to match')).toBeTruthy();
-        expect(screen.getByText('2 applications waiting for your approval')).toBeTruthy();
         expect(screen.getByText('Workflow in progress: Waiting for your approval')).toBeTruthy();
         expect(screen.getByRole('link', { name: 'View workflow' }).getAttribute('href')).toBe('/workflow/th_9');
     });

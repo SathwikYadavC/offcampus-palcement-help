@@ -5,16 +5,31 @@ import { MemoryRouter } from 'react-router';
 import JobsPage from '../src/features/jobs/pages/JobsPage.jsx';
 import * as jobsApi from '../src/features/jobs/services/jobs.api.js';
 import * as matchingApi from '../src/features/matching/services/matching.api.js';
+import * as resumeIntelligenceApi from '../src/features/resume-intelligence/services/resumeIntelligence.api.js';
+import * as appliedJobsApi from '../src/features/applications/services/appliedJobs.api.js';
+import * as resumesApi from '../src/features/resumes/services/resumes.api.js';
 
 vi.mock('../src/features/jobs/services/jobs.api.js', () => ({
     listJobs: vi.fn(),
-    discoverJobs: vi.fn(),
-    listSubmissions: vi.fn()
+    discoverJobs: vi.fn()
 }));
 
 vi.mock('../src/features/matching/services/matching.api.js', () => ({
     runMatching: vi.fn(),
     listMatches: vi.fn()
+}));
+
+vi.mock('../src/features/resume-intelligence/services/resumeIntelligence.api.js', () => ({
+    getCandidateProfile: vi.fn()
+}));
+
+vi.mock('../src/features/applications/services/appliedJobs.api.js', () => ({
+    listAppliedJobs: vi.fn().mockResolvedValue({ items: [] }),
+    markJobApplied: vi.fn()
+}));
+
+vi.mock('../src/features/resumes/services/resumes.api.js', () => ({
+    generateTailoredResume: vi.fn()
 }));
 
 afterEach(() => {
@@ -23,7 +38,160 @@ afterEach(() => {
 });
 
 describe('JobsPage', () => {
-    it('renders manual-apply warning, Yes apply manually prompt, and external apply link for workday job', async () => {
+    it('keeps filters visible for empty custom-location results and clears the location filter', async () => {
+        resumeIntelligenceApi.getCandidateProfile.mockResolvedValue({
+            data: {
+                candidateProfile: {
+                    preferredLocation: { country: 'India', city: 'Bengaluru', remoteOnly: false }
+                }
+            }
+        });
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [
+                { _id: 'job_one', company: { name: 'OneCo' }, role: { title: 'First role' }, location: { city: 'Bengaluru', country: 'India' } },
+                { _id: 'job_two', company: { name: 'TwoCo' }, role: { title: 'Second role' }, location: { city: 'Pune', country: 'India' } },
+                { _id: 'job_three', company: { name: 'ThreeCo' }, role: { title: 'Third role' }, location: { city: 'Austin', country: 'USA' } }
+            ],
+            pagination: { page: 1, limit: 10, total: 30, totalPages: 3 }
+        });
+        matchingApi.listMatches.mockResolvedValue({
+            matches: [
+                { _id: 'm_one', jobId: 'job_one', score: 60, missingSkills: { required: [] } },
+                { _id: 'm_two', jobId: 'job_two', score: 55, missingSkills: { required: [] } },
+                { _id: 'm_three', jobId: 'job_three', score: 35, missingSkills: { required: [] } }
+            ]
+        });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('First role')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+        fireEvent.change(screen.getByLabelText('Custom location'), { target: { value: 'Atlantis' } });
+
+        expect(screen.getByRole('complementary', { name: 'Job filters' })).toBeTruthy();
+        expect(screen.getByLabelText('Custom location').value).toBe('Atlantis');
+        expect(screen.getByText(/No jobs available for 'Atlantis'\./)).toBeTruthy();
+        expect(screen.getByText(/Showing\s+0\s+of\s+3 jobs/)).toBeTruthy();
+        expect(screen.queryByLabelText('Jobs pagination')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+
+        await waitFor(() => {
+            expect(screen.getByText('First role')).toBeTruthy();
+            expect(screen.getByText('Second role')).toBeTruthy();
+            expect(screen.getByText('Third role')).toBeTruthy();
+        });
+        expect(screen.getByText(/Showing\s+3\s+of\s+3 jobs/)).toBeTruthy();
+    });
+
+    it('filters jobs by remote and custom location and combines with match tier', async () => {
+        resumeIntelligenceApi.getCandidateProfile.mockResolvedValue({
+            data: {
+                candidateProfile: {
+                    preferredLocation: { country: 'India', city: 'Bengaluru', remoteOnly: false }
+                }
+            }
+        });
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [
+                {
+                    _id: 'remote_job',
+                    company: { name: 'RemoteCo' },
+                    role: { title: 'Remote role' },
+                    location: { city: 'Austin', country: 'USA', remote: true }
+                },
+                {
+                    _id: 'india_job',
+                    company: { name: 'IndiaCo' },
+                    role: { title: 'India role' },
+                    location: { city: 'Bengaluru', country: 'India', remote: false }
+                },
+                {
+                    _id: 'usa_job',
+                    company: { name: 'UsaCo' },
+                    role: { title: 'USA role' },
+                    location: { city: 'Austin', country: 'USA', remote: false }
+                }
+            ],
+            pagination: { page: 1, limit: 10, total: 3, totalPages: 1 }
+        });
+        matchingApi.listMatches.mockResolvedValue({
+            matches: [
+                { _id: 'm_remote', jobId: 'remote_job', score: 60, missingSkills: { required: [] } },
+                { _id: 'm_india', jobId: 'india_job', score: 55, missingSkills: { required: [] } },
+                { _id: 'm_usa', jobId: 'usa_job', score: 35, missingSkills: { required: [] } }
+            ]
+        });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Remote role')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Remote' }));
+        expect(screen.getByText('Remote role')).toBeTruthy();
+        expect(screen.queryByText('India role')).toBeNull();
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'All' })[1]);
+        fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+        fireEvent.change(screen.getByLabelText('Custom location'), { target: { value: 'Bengaluru' } });
+        expect(screen.queryByText('Remote role')).toBeNull();
+        expect(screen.getByText('India role')).toBeTruthy();
+    });
+
+    it('does not render pagination for an empty filtered list and counts only filtered jobs', async () => {
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [
+                { _id: 'job_good', company: { name: 'GoodCo' }, role: { title: 'Good role' } },
+                { _id: 'job_low', company: { name: 'LowCo' }, role: { title: 'Low role' } }
+            ],
+            pagination: { page: 1, limit: 10, total: 42, totalPages: 42 }
+        });
+        matchingApi.listMatches.mockResolvedValue({
+            matches: [
+                { _id: 'm_good', jobId: 'job_good', score: 60, missingSkills: { required: [] } },
+                { _id: 'm_low', jobId: 'job_low', score: 35, missingSkills: { required: [] } }
+            ]
+        });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Good role')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getByRole('button', { name: 'Weak' }));
+
+        expect(screen.getByText('No jobs match your current filters.')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Clear filters' })).toBeTruthy();
+        expect(screen.getByRole('complementary', { name: 'Job filters' })).toBeTruthy();
+        expect(screen.getByText(/Showing\s+0\s+of\s+2 jobs/)).toBeTruthy();
+        expect(screen.queryByLabelText('Jobs pagination')).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+        await waitFor(() => {
+            expect(screen.getByText('Showing 2 of 2 jobs')).toBeTruthy();
+        });
+        expect(screen.queryByText(/Showing .* of 42 jobs/)).toBeNull();
+    });
+
+    it('keeps job matching and external company links without application automation controls', async () => {
         jobsApi.listJobs.mockResolvedValue({
             jobs: [{
                 _id: 'job_1',
@@ -36,7 +204,6 @@ describe('JobsPage', () => {
             }],
             pagination: { page: 1, limit: 10, total: 1, totalPages: 1 }
         });
-        jobsApi.listSubmissions.mockResolvedValue({ submissions: [] });
         matchingApi.listMatches.mockResolvedValue({
             matches: [{
                 _id: 'm1',
@@ -57,18 +224,16 @@ describe('JobsPage', () => {
             expect(screen.getByText('Backend Engineer')).toBeTruthy();
         });
 
-        expect(screen.getByRole('note').textContent).toMatch(/workday/i);
         expect(screen.getByText('Explicitly required')).toBeTruthy();
-        expect(screen.getByText('Want to apply?')).toBeTruthy();
-        const manualLink = screen.getByRole('link', { name: 'Yes, apply manually' });
-        expect(manualLink.getAttribute('href')).toBe('/applications/job_1');
-        const extLink = screen.getByRole('link', { name: 'Open on Acme Corp site' });
+        expect(screen.queryByText('Want to apply?')).toBeNull();
+        expect(screen.queryByRole('link', { name: /apply manually|review application/i })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+        const extLink = screen.getByRole('link', { name: 'Open job' });
         expect(extLink.getAttribute('href')).toBe('https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/1');
     });
 
     it('triggers Discover Jobs -> runMatching -> re-fetch and displays summary', async () => {
         jobsApi.listJobs.mockResolvedValue({ jobs: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } });
-        jobsApi.listSubmissions.mockResolvedValue({ submissions: [] });
         matchingApi.listMatches.mockResolvedValue({ matches: [] });
         jobsApi.discoverJobs.mockResolvedValue({
             listings: [{ _id: 'j1', source: { name: 'Remotive', url: 'https://remotive.com/api/remote-jobs' } }, { _id: 'j2', source: { name: 'Remotive', url: 'https://remotive.com/api/remote-jobs' } }],
@@ -99,7 +264,7 @@ describe('JobsPage', () => {
         expect(screen.getByRole('status').textContent).toContain('Discovered 2 jobs (0 failed sources). Matched 1 jobs.');
     });
 
-    it('renders match tier badges, missing skills, Want to apply prompts, and sorts by score descending', async () => {
+    it('renders match tier badges, missing skills, and sorts by score descending', async () => {
         jobsApi.listJobs.mockResolvedValue({
             jobs: [
                 {
@@ -137,7 +302,6 @@ describe('JobsPage', () => {
             ],
             pagination: { page: 1, limit: 10, total: 4, totalPages: 1 }
         });
-        jobsApi.listSubmissions.mockResolvedValue({ submissions: [] });
         matchingApi.listMatches.mockResolvedValue({
             matches: [
                 { _id: 'm_weak', jobId: 'job_weak', score: 15, missingSkills: { required: ['Rust'] } },
@@ -162,14 +326,13 @@ describe('JobsPage', () => {
         expect(screen.getByText('15% match').getAttribute('data-match-tier')).toBe('weak');
         expect(screen.getByText('Not scored').getAttribute('data-match-tier')).toBe('unscored');
 
-        expect(screen.getByText(/Low match — apply with caution/i)).toBeTruthy();
-        expect(screen.getByText(/Weak match — not recommended/i)).toBeTruthy();
+        expect(screen.queryByText(/Want to apply/i)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
         expect(screen.getByText('Kubernetes')).toBeTruthy();
         expect(screen.getByText('AWS')).toBeTruthy();
         expect(screen.getByText('No missing required skills')).toBeTruthy();
 
-        const goodReviewLink = screen.getAllByRole('link', { name: 'Yes, review application' })[0];
-        expect(goodReviewLink.getAttribute('href')).toBe('/applications/job_good');
+        expect(screen.getAllByRole('link', { name: 'Open job' })[0].getAttribute('href')).toBe('https://boards.greenhouse.io/good/1');
 
         const jobsSection = screen.getByLabelText('Discovered jobs');
         const headings = within(jobsSection).getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
@@ -180,8 +343,72 @@ describe('JobsPage', () => {
             expect(matchingApi.runMatching).toHaveBeenCalledWith({ jobIds: ['job_unscored'], minScore: 0 });
         });
 
-        const skipButtons = screen.getAllByRole('button', { name: 'Skip' });
-        fireEvent.click(skipButtons[0]);
-        expect(screen.queryByText('GoodCo')).toBeNull();
+    });
+
+    it('renders Tailor Resume and Mark as Applied, handles applied state, and omits auto-apply prompts', async () => {
+        resumeIntelligenceApi.getCandidateProfile.mockResolvedValue({ data: { candidateProfile: {} } });
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [
+                {
+                    _id: 'job_1',
+                    company: { name: 'AlphaCo' },
+                    role: { title: 'Node Developer' },
+                    source: { name: 'Remotive' },
+                    applyUrl: 'https://alpha.example.com/1'
+                },
+                {
+                    _id: 'job_2',
+                    company: { name: 'BetaCo' },
+                    role: { title: 'React Developer' },
+                    source: { name: 'Jobicy' },
+                    applyUrl: 'https://beta.example.com/2'
+                }
+            ],
+            pagination: { page: 1, limit: 10, total: 2, totalPages: 1 }
+        });
+        matchingApi.listMatches.mockResolvedValue({ matches: [] });
+        matchingApi.runMatching.mockResolvedValue({ matches: [{ _id: 'm1', jobId: 'job_1', score: 75, missingSkills: { required: [] } }] });
+        resumesApi.generateTailoredResume.mockResolvedValue({ success: true });
+        appliedJobsApi.listAppliedJobs.mockResolvedValue({
+            items: [{ jobId: 'job_2', appliedAt: '2026-12-19T00:00:00.000Z' }]
+        });
+        appliedJobsApi.markJobApplied.mockResolvedValue({
+            appliedJob: { jobId: 'job_1', appliedAt: '2026-12-20T00:00:00.000Z' }
+        });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Node Developer')).toBeTruthy();
+        });
+
+        expect(screen.queryByText(/Want to apply\?/i)).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+        expect(screen.queryByText(/Auto-apply warning/i)).toBeNull();
+
+        // job_2 is already applied
+        expect(screen.getByText(/Applied on/i)).toBeTruthy();
+
+        const tailorButtons = screen.getAllByRole('button', { name: 'Tailor Resume' });
+        fireEvent.click(tailorButtons[0]);
+        await waitFor(() => {
+            expect(matchingApi.runMatching).toHaveBeenCalledWith({ jobIds: ['job_1'], minScore: 0 });
+            expect(resumesApi.generateTailoredResume).toHaveBeenCalledWith('job_1');
+        });
+        expect(screen.getByText('Resume ready — go to My Resumes')).toBeTruthy();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Mark as Applied' }));
+        await waitFor(() => {
+            expect(appliedJobsApi.markJobApplied).toHaveBeenCalledWith({
+                jobId: 'job_1',
+                deadlineAt: undefined,
+                source: 'Remotive',
+                applyUrl: 'https://alpha.example.com/1'
+            });
+        });
     });
 });

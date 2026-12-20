@@ -177,14 +177,14 @@ function parseLocationTokens(locationStr) {
  */
 function scoreLocation(profile, job, preferences) {
     const jobLoc = job?.location || {};
+    const jobCity = normalizeWhitespace(jobLoc.city).toLowerCase();
+    const jobCountry = normalizeWhitespace(jobLoc.country).toLowerCase();
     let score;
 
     if (jobLoc.remote === true) {
         score = 70;
     } else {
         const profLocStr = profile?.personalInfo?.location;
-        const jobCity = normalizeWhitespace(jobLoc.city).toLowerCase();
-        const jobCountry = normalizeWhitespace(jobLoc.country).toLowerCase();
 
         if (!profLocStr || (!jobCity && !jobCountry)) {
             score = 50;
@@ -200,11 +200,35 @@ function scoreLocation(profile, job, preferences) {
         }
     }
 
-    if (preferences && typeof preferences.remote === 'boolean') {
+    const preferredLocation = preferences?.preferredLocation;
+    if (preferredLocation && typeof preferredLocation.remoteOnly === 'boolean') {
+        if (preferredLocation.remoteOnly === true) {
+            score = jobLoc.remote ? Math.min(100, score + 20) : Math.max(0, score - 20);
+        }
+    } else if (preferences && typeof preferences.remote === 'boolean') {
         if (preferences.remote === true) {
             score = jobLoc.remote ? Math.min(100, score + 20) : Math.max(0, score - 20);
         } else {
             score = jobLoc.remote ? Math.max(0, score - 20) : Math.min(100, score + 20);
+        }
+    }
+
+    if (preferredLocation) {
+        const preferredCountry = normalizeWhitespace(preferredLocation.country).toLowerCase();
+        const preferredCity = normalizeWhitespace(preferredLocation.city).toLowerCase();
+        if (preferredCountry) {
+            if (jobCountry && preferredCountry === jobCountry) {
+                score = Math.min(100, score + 15);
+            } else if (jobCountry) {
+                score = Math.max(0, score - 15);
+            }
+        }
+        if (preferredCity) {
+            if (jobCity && preferredCity === jobCity) {
+                score = Math.min(100, score + 20);
+            } else if (jobCity) {
+                score = Math.max(0, score - 20);
+            }
         }
     }
 

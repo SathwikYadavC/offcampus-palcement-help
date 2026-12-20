@@ -10,7 +10,6 @@ This document defines the exact adapter boundaries, event payloads, environment 
 
 Used for:
 - **Tailored Resume PDFs** (`resumeOptimization.service.js`)
-- **Application Automation Screenshots** (`applicationAutomation.agent.js` & `applicationAutomation.service.js`)
 
 ### Exported Interface
 
@@ -52,10 +51,8 @@ Used for:
 | Artifact | Key Pattern | Content-Type | Typical Size Limit |
 |---|---|---|---|
 | Tailored Resume PDF | `tailored-resumes/<userId>_<jobId>_<timestamp>.pdf` | `application/pdf` | `<= 10 MB` |
-| Application Screenshot | `application-screenshots/<submissionId>/<stage>.png` | `image/png` | `<= 5 MB` |
 
-- **Bucket configuration:** Private S3 bucket (`BlockPublicAcls: true`, SSE-S3 or KMS). Never expose public URLs; the backend streams artifacts through authenticated endpoints (`GET /api/agents/resume-optimization/:jobId/pdf` and `GET /api/agents/application-automation/:jobId/screenshots/:stage`).
-- **Legacy path compatibility:** Existing `ApplicationSubmission.screenshots[].path` values use `uploads/application-screenshots/<submissionId>/<stage>.png`. The service normalizes both `uploads/<key>` and `<key>` before calling `getArtifactStream` / `getArtifactPath`.
+- **Bucket configuration:** Private S3 bucket (`BlockPublicAcls: true`, SSE-S3 or KMS). Never expose public URLs; the backend streams tailored resume PDFs through authenticated endpoints.
 
 ---
 
@@ -70,7 +67,7 @@ Default implementation is a no-op (`getNotificationKind() === 'noop'`, silent du
   - `eventName` (`string`): One of the cataloged event names below.
   - `payload` (`object`): JSON-serializable event payload.
 - **Returns:** `Promise<{ emitted: boolean, messageId?: string, error?: string }>`
-- **Error semantics:** **Must never throw** to callers. Call sites also wrap `emitEvent` in `try/catch` after DB persistence so notification failures never abort workflows or submissions.
+- **Error semantics:** **Must never throw** to callers. Call sites also wrap `emitEvent` in `try/catch` after DB persistence so notification failures never abort workflows.
 
 #### `getNotificationKind()`
 - **Returns:** `'noop' | 'sns'`
@@ -79,13 +76,8 @@ Default implementation is a no-op (`getNotificationKind() === 'noop'`, silent du
 
 | Event Name | Trigger | Payload Shape |
 |---|---|---|
-| `workflow.completed` | `workflowRunner.syncRunSummary` when `status === 'completed'` **and** `state.submission?.status === 'submitted'` | `{ threadId, userId, jobId, submissionId, status }` |
+| `workflow.completed` | `workflowRunner.syncRunSummary` when `status === 'completed'` | `{ threadId, userId, jobId, status }` |
 | `workflow.error` | `workflowRunner.syncRunSummary` when `deriveRunStatus(state) === 'error'` | `{ threadId, userId, jobId, currentStep, errors }` |
-| `application.submitted` | `submitApprovedApplication` after `submission.status = 'submitted'` is saved | `{ userId, jobId, submissionId, ats, confirmationId, submittedAt }` |
-| `application.manual_action_required` | `automateApplication` or `submitApprovedApplication` when CAPTCHA/2FA/login wall, unsupported ATS, fill blocker, or missing submit button is hit | `{ userId, jobId, submissionId, reason, ats }` |
-| `application.verification_required` | `submitApprovedApplication` when post-submit confirmation cannot be verified | `{ userId, jobId, submissionId, reason }` |
-
-> Note: User-rejected or user-aborted workflows do **not** emit `workflow.completed`.
 
 ---
 
@@ -102,18 +94,12 @@ The AI layer reads all secrets from `process.env`. Provision these in **AWS Secr
 | `NODE_ENV` | Recommended (`production`) | Global | Environment mode |
 | `FRONTEND_URL` / `CORS_ORIGIN` | Recommended | `Backend/src/app.js` | Allowed CORS origin |
 | `AWS_REGION` | When S3/SNS active | `artifactStorage.adapter.js`, `notification.adapter.js` | AWS region |
-| `ARTIFACTS_S3_BUCKET` | When S3 active | `artifactStorage.adapter.js` | Private S3 bucket for PDFs & screenshots |
-| `SNS_TOPIC_ARN` | When SNS active | `notification.adapter.js` | SNS topic ARN for workflow/application events |
+| `ARTIFACTS_S3_BUCKET` | When S3 active | `artifactStorage.adapter.js` | Private S3 bucket for PDFs |
+| `SNS_TOPIC_ARN` | When SNS active | `notification.adapter.js` | SNS topic ARN for workflow events |
 
 ---
 
-## 4. Playwright Chromium Container Deployment
-
-See [DEPLOYMENT_PLAYWRIGHT.md](./DEPLOYMENT_PLAYWRIGHT.md) for the `node:22-slim` Dockerfile snippet and ECS/container runtime requirements (shared memory, non-root user, Puppeteer/Playwright browser flags).
-
----
-
-## 5. Teammate Swap Checklist
+## 4. Teammate Swap Checklist
 
 1. Install `@aws-sdk/client-s3` and `@aws-sdk/client-sns` in the deployment build (or AWS branch).
 2. Replace `Backend/src/adapters/artifactStorage.adapter.js` keeping `saveArtifact`, `deleteArtifact`, `getArtifactStream`, `getArtifactPath` (return `null`), and `getStorageKind` (return `'s3'`).

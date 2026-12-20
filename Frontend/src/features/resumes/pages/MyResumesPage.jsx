@@ -125,6 +125,11 @@ function MyResumesPage() {
                                             <span className="icon-tile"><IconDocument size={20} /></span>
                                             <div>
                                                 <h2>{title}</h2>
+                                                {(item.targetRole?.company || item.targetRole?.title) && (
+                                                    <p className="muted-text">
+                                                        Source: {item.targetRole?.company || 'Company'} — {item.targetRole?.title || 'Role'}
+                                                    </p>
+                                                )}
                                                 <p className="muted-text">
                                                     {generatedAt ? `Generated: ${new Date(generatedAt).toLocaleDateString()}` : ''}
                                                     {sizeLabel ? ` · ${sizeLabel}` : ''}

@@ -656,3 +656,27 @@ test('discoverJobs isolates failing API source while succeeding on the remaining
     assert.equal(errors.length, 1);
     assert.match(errors[0].message, /Arbeitnow network failure/);
 });
+
+test('normalizeListing extracts deadlineAt from description patterns', async () => {
+    const listing = await normalizeListing(
+        {
+            title: 'Backend Engineer',
+            company: 'Acme Corp',
+            description: 'We need Node.js and Express skills. Apply by Dec 25, 2026 for consideration.',
+            url: 'https://acme.example.com/jobs/202'
+        },
+        { type: 'url', name: 'Acme', url: 'https://acme.example.com/jobs/202' }
+    );
+    assert.equal(listing.deadlineAt, '2026-12-25T00:00:00.000Z');
+
+    const listingNoDeadline = await normalizeListing(
+        {
+            title: 'Backend Engineer',
+            company: 'Acme Corp',
+            description: 'We need Node.js and Express skills.',
+            url: 'https://acme.example.com/jobs/203'
+        },
+        { type: 'url', name: 'Acme', url: 'https://acme.example.com/jobs/203' }
+    );
+    assert.equal(listingNoDeadline.deadlineAt, undefined);
+});

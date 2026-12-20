@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { analyzeResume } from '../services/onboarding.api.js';
+import { getCandidateProfile, updatePreferredLocation } from '../../resume-intelligence/services/resumeIntelligence.api.js';
 import ProgressCard from '../../../components/ProgressCard.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import StepTimeline from '../../../components/StepTimeline.jsx';
@@ -56,6 +57,10 @@ function OnboardingPage() {
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
     const [error, setError] = useState('');
     const [analysis, setAnalysis] = useState(null);
+    const [preferredCountry, setPreferredCountry] = useState('');
+    const [preferredCity, setPreferredCity] = useState('');
+    const [preferredRemoteOnly, setPreferredRemoteOnly] = useState(false);
+    const [locationSaved, setLocationSaved] = useState(false);
 
     useEffect(() => {
         if (!loading) {
@@ -75,11 +80,43 @@ function OnboardingPage() {
         };
     }, []);
 
+    useEffect(() => {
+        let active = true;
+        getCandidateProfile()
+            .then((response) => {
+                if (!active) return;
+                const preferred = response?.data?.candidateProfile?.preferredLocation;
+                if (preferred) {
+                    setPreferredCountry(preferred.country || '');
+                    setPreferredCity(preferred.city || '');
+                    setPreferredRemoteOnly(Boolean(preferred.remoteOnly));
+                }
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, []);
+
     const handleCancelAnalysis = () => {
         abortControllerRef.current?.abort();
         abortControllerRef.current = null;
         setLoading(false);
         setError('Resume analysis cancelled. You can try again anytime.');
+    };
+
+    const handleSavePreferredLocation = async (event) => {
+        event.preventDefault();
+        setError('');
+        setLocationSaved(false);
+        try {
+            await updatePreferredLocation({
+                country: preferredCountry,
+                city: preferredCity,
+                remoteOnly: preferredRemoteOnly
+            });
+            setLocationSaved(true);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not save preferred location.');
+        }
     };
 
     const handleFileSelect = (file) => {
@@ -108,6 +145,12 @@ function OnboardingPage() {
                 signal: controller.signal
             });
             setAnalysis(response.data);
+            const preferred = response?.data?.candidateProfile?.preferredLocation;
+            if (preferred) {
+                setPreferredCountry(preferred.country || '');
+                setPreferredCity(preferred.city || '');
+                setPreferredRemoteOnly(Boolean(preferred.remoteOnly));
+            }
             setStep(2);
         } catch (err) {
             if (err.name === 'CanceledError' || err.code === 'ERR_CANCELED') {
@@ -234,6 +277,42 @@ function OnboardingPage() {
                             {renderField('Email', 'personalInfo.email', profile.personalInfo?.email)}
                             {renderField('Phone', 'personalInfo.phone', profile.personalInfo?.phone)}
                             {renderField('Location', 'personalInfo.location', profile.personalInfo?.location)}
+                        </div>
+
+                        <div className="review-section">
+                            <p className="section-label">PREFERRED LOCATION</p>
+                            <form onSubmit={handleSavePreferredLocation} className="stack-form">
+                                <div className="review-grid">
+                                    <label className="form-field">
+                                        <span>Country</span>
+                                        <input
+                                            value={preferredCountry}
+                                            onChange={(e) => setPreferredCountry(e.target.value)}
+                                            placeholder="Country"
+                                        />
+                                    </label>
+                                    <label className="form-field">
+                                        <span>City</span>
+                                        <input
+                                            value={preferredCity}
+                                            onChange={(e) => setPreferredCity(e.target.value)}
+                                            placeholder="City"
+                                        />
+                                    </label>
+                                </div>
+                                <label className="badge-row" style={{ cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={preferredRemoteOnly}
+                                        onChange={(e) => setPreferredRemoteOnly(e.target.checked)}
+                                    />
+                                    <span>Only remote jobs</span>
+                                </label>
+                                <div className="action-row">
+                                    <button type="submit" className="button primary-button">Save</button>
+                                    {locationSaved && <span className="good-text" role="status">Saved</span>}
+                                </div>
+                            </form>
                         </div>
 
                         {profile.summary && (

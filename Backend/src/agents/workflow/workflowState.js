@@ -10,11 +10,6 @@ const workflowStepEnum = z.enum([
     'application_preparation',
     'user_input',
     'human_approval',
-    'ready_to_submit',
-    'submission',
-    'submission_approval',
-    'submission_verification',
-    'manual_action_required',
     'failed',
     'completed',
     'error'
@@ -60,16 +55,6 @@ const WorkflowStateSchema = z.object({
     })).default([]),
     approvalDecision: z.enum(['approved', 'rejected']).optional(),
     approvalNotes: z.string().optional(),
-    submission: z.object({
-        submissionId: z.string().optional(),
-        ats: z.string().optional(),
-        status: z.string().optional(),
-        approvalToken: z.string().optional(),
-        filledFields: z.array(z.string()).optional(),
-        unfilledFields: z.array(z.string()).optional(),
-        blockers: z.record(z.string(), z.unknown()).optional(),
-        confirmation: z.record(z.string(), z.unknown()).optional()
-    }).optional(),
     retryCount: z.record(z.string(), z.number().int().nonnegative()).default({}),
     error: z.object({
         step: z.string(),
@@ -110,7 +95,6 @@ const WorkflowAnnotation = Annotation.Root({
     pendingUserInput: Annotation({ reducer: replace, default: () => [] }),
     approvalDecision: Annotation({ reducer: replace, default: () => undefined }),
     approvalNotes: Annotation({ reducer: replace, default: () => undefined }),
-    submission: Annotation({ reducer: replace, default: () => undefined }),
     retryCount: Annotation({
         reducer: (prev = {}, next = {}) => ({ ...prev, ...next }),
         default: () => ({})

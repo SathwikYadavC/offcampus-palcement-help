@@ -1,18 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { getCandidateProfile, getSubmissionCounts } from '../services/dashboard.api.js';
+import { getCandidateProfile } from '../services/dashboard.api.js';
+import { updatePreferredLocation } from '../../resume-intelligence/services/resumeIntelligence.api.js';
+import { getAppliedSummary, listAppliedJobs } from '../../applications/services/appliedJobs.api.js';
 import StatusStrip from '../../../components/StatusStrip.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
 import SkeletonCard from '../../../components/SkeletonCard.jsx';
-import EmptyState from '../../../components/EmptyState.jsx';
 import {
-    IconArrowRight,
     IconBriefcase,
     IconCheck,
+    IconClock,
     IconDocument,
-    IconPlay,
     IconSearch,
-    IconSend,
     IconUser
 } from '../../../components/icons.jsx';
 
@@ -55,20 +54,45 @@ function getInitials(name) {
 
 function DashboardPage() {
     const [profile, setProfile] = useState(null);
-    const [counts, setCounts] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [editingLocation, setEditingLocation] = useState(false);
+    const [preferredCountry, setPreferredCountry] = useState('');
+    const [preferredCity, setPreferredCity] = useState('');
+    const [preferredRemoteOnly, setPreferredRemoteOnly] = useState(false);
+    const [locationSaved, setLocationSaved] = useState(false);
+    const [appliedSummary, setAppliedSummary] = useState({ total: 0, closingSoon: 0, pastDeadline: 0 });
+    const [closingSoonJobs, setClosingSoonJobs] = useState([]);
 
     useEffect(() => {
         let active = true;
         Promise.all([
             getCandidateProfile(),
-            getSubmissionCounts().catch(() => ({ counts: null }))
+            getAppliedSummary().catch(() => ({ total: 0, closingSoon: 0, pastDeadline: 0 })),
+            listAppliedJobs({ limit: 5, sort: 'deadline_asc' }).catch(() => ({ items: [] }))
         ])
-            .then(([profileRes, subRes]) => {
+            .then(([profileRes, summaryRes, appliedListRes]) => {
                 if (!active) return;
-                setProfile(profileRes?.data?.candidateProfile || null);
-                setCounts(subRes?.counts || null);
+                const candidateProfile = profileRes?.data?.candidateProfile || null;
+                setProfile(candidateProfile);
+                const preferred = candidateProfile?.preferredLocation;
+                if (preferred) {
+                    setPreferredCountry(preferred.country || '');
+                    setPreferredCity(preferred.city || '');
+                    setPreferredRemoteOnly(Boolean(preferred.remoteOnly));
+                }
+                setAppliedSummary({
+                    total: summaryRes?.total ?? 0,
+                    closingSoon: summaryRes?.closingSoon ?? 0,
+                    pastDeadline: summaryRes?.pastDeadline ?? 0
+                });
+                const nowMs = Date.now();
+                const soon = (appliedListRes?.items || []).filter((item) => {
+                    if (!item.deadlineAt) return false;
+                    const diff = new Date(item.deadlineAt).getTime() - nowMs;
+                    return diff > 0 && diff < 48 * 60 * 60 * 1000;
+                });
+                setClosingSoonJobs(soon);
             })
             .catch((err) => {
                 if (!active) return;
@@ -112,24 +136,45 @@ function DashboardPage() {
     const expectedRoleText = deriveExpectedRole(profile);
     const extractedDate = profile?.lastAnalyzedAt || profile?.updatedAt;
 
-    const awaitingApproval = counts?.awaiting_approval ?? 0;
-    const manualAction = counts?.manual_action_required ?? 0;
-    const submitted = counts?.submitted ?? 0;
-    const hasActions = awaitingApproval > 0 || manualAction > 0 || submitted > 0;
+    const preferredLocation = profile?.preferredLocation;
+    const preferredLocationText = preferredLocation
+        ? [
+            preferredLocation.city,
+            preferredLocation.country,
+            preferredLocation.remoteOnly ? 'Remote only' : null
+        ].filter(Boolean).join(', ') || 'Not provided'
+        : 'Not provided';
+
+    const handleSavePreferredLocation = async (event) => {
+        event.preventDefault();
+        setError('');
+        setLocationSaved(false);
+        try {
+            const response = await updatePreferredLocation({
+                country: preferredCountry,
+                city: preferredCity,
+                remoteOnly: preferredRemoteOnly
+            });
+            setProfile(response.profile);
+            setEditingLocation(false);
+            setLocationSaved(true);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not save preferred location.');
+        }
+    };
 
     return (
         <main className="applymate-page">
             <div className="page-shell">
                 <StatusStrip
                     hasProfile={Boolean(profile)}
-                    pendingApprovals={awaitingApproval}
                 />
 
                 <SectionHeader
                     eyebrow="WORKSPACE DASHBOARD"
                     title="Welcome back,"
                     accent={p.fullName || 'Candidate'}
-                    subhead="Here's what's happening with your applications."
+                    subhead="Your profile, job matches, and tailored resumes in one place."
                 />
 
                 <section className="dashboard-columns" aria-label="Profile overview">
@@ -146,7 +191,53 @@ function DashboardPage() {
                             <div><dt>Email</dt><dd>{p.email || <span className="muted-text">Not provided</span>}</dd></div>
                             <div><dt>Phone</dt><dd>{p.phone || <span className="muted-text">Not provided</span>}</dd></div>
                             <div><dt>Location</dt><dd>{p.location || <span className="muted-text">Not provided</span>}</dd></div>
+                            <div>
+                                <dt>Preferred location</dt>
+                                <dd>
+                                    {preferredLocationText}
+                                    <button
+                                        type="button"
+                                        className="button secondary-button"
+                                        style={{ marginLeft: '0.75rem' }}
+                                        onClick={() => setEditingLocation((value) => !value)}
+                                    >
+                                        Edit
+                                    </button>
+                                </dd>
+                            </div>
                         </dl>
+                        {editingLocation && (
+                            <form onSubmit={handleSavePreferredLocation} className="stack-form" style={{ marginTop: '0.75rem' }}>
+                                <div className="form-field">
+                                    <label htmlFor="dashboard-preferred-country">Country</label>
+                                    <input
+                                        id="dashboard-preferred-country"
+                                        value={preferredCountry}
+                                        onChange={(e) => setPreferredCountry(e.target.value)}
+                                    />
+                                </div>
+                                <div className="form-field">
+                                    <label htmlFor="dashboard-preferred-city">City</label>
+                                    <input
+                                        id="dashboard-preferred-city"
+                                        value={preferredCity}
+                                        onChange={(e) => setPreferredCity(e.target.value)}
+                                    />
+                                </div>
+                                <label className="badge-row" style={{ cursor: 'pointer' }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={preferredRemoteOnly}
+                                        onChange={(e) => setPreferredRemoteOnly(e.target.checked)}
+                                    />
+                                    <span>Only remote jobs</span>
+                                </label>
+                                <div className="action-row">
+                                    <button type="submit" className="button primary-button">Save</button>
+                                    {locationSaved && <span className="good-text" role="status">Saved</span>}
+                                </div>
+                            </form>
+                        )}
                         {links.length > 0 && (
                             <div className="chip-list" style={{ marginTop: '0.75rem' }}>
                                 {links.map((lnk) => <span className="chip" key={lnk}>{lnk}</span>)}
@@ -180,6 +271,63 @@ function DashboardPage() {
                     </article>
                 </section>
 
+                <section style={{ marginBottom: '1.5rem' }} aria-label="Application Deadlines">
+                    <article className="surface-card">
+                        <div className="job-card__header">
+                            <h2>Application Deadlines</h2>
+                            <span className="icon-tile"><IconClock size={18} /></span>
+                        </div>
+                        {appliedSummary.closingSoon > 0 ? (
+                            <div>
+                                <div className="warning-banner" role="alert" style={{ marginBottom: '0.75rem' }}>
+                                    <p>
+                                        {appliedSummary.closingSoon} applied {appliedSummary.closingSoon === 1 ? 'job closes' : 'jobs close'} within 2 days.
+                                    </p>
+                                </div>
+                                {closingSoonJobs.length > 0 && (
+                                    <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: '0.5rem' }}>
+                                        {closingSoonJobs.map((item) => {
+                                            const job = typeof item.jobId === 'object' && item.jobId !== null ? item.jobId : {};
+                                            const roleTitle = job.role?.title || 'Job';
+                                            const companyName = job.company?.name || 'Company';
+                                            const daysLeft = Math.max(1, Math.ceil((new Date(item.deadlineAt).getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
+                                            return (
+                                                <li key={item._id || String(job._id || item.jobId)} className="muted-text">
+                                                    Applied to {roleTitle} at {companyName} — closes {new Date(item.deadlineAt).toLocaleDateString()} (in {daysLeft} day(s))
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                                {appliedSummary.pastDeadline > 0 && (
+                                    <p className="muted-text" style={{ marginTop: '0.5rem' }}>
+                                        {appliedSummary.pastDeadline} applied {appliedSummary.pastDeadline === 1 ? 'job is' : 'jobs are'} past deadline.
+                                    </p>
+                                )}
+                                <div style={{ marginTop: '0.75rem' }}>
+                                    <Link className="button secondary-button" to="/applications">View Applied Jobs</Link>
+                                </div>
+                            </div>
+                        ) : appliedSummary.pastDeadline > 0 ? (
+                            <div>
+                                <p className="muted-text">
+                                    {appliedSummary.pastDeadline} applied {appliedSummary.pastDeadline === 1 ? 'job is' : 'jobs are'} past deadline.
+                                </p>
+                                <div style={{ marginTop: '0.75rem' }}>
+                                    <Link className="button secondary-button" to="/applications">View Applied Jobs</Link>
+                                </div>
+                            </div>
+                        ) : (
+                            <div>
+                                <p className="muted-text" style={{ marginBottom: '0.75rem' }}>
+                                    No urgent deadlines. Keep applying!
+                                </p>
+                                <Link className="button secondary-button" to="/jobs">Browse jobs</Link>
+                            </div>
+                        )}
+                    </article>
+                </section>
+
                 <section style={{ marginBottom: '1.5rem' }} aria-label="Quick links">
                     <p className="section-label">WORKSPACE</p>
                     <div className="grid-auto">
@@ -199,62 +347,14 @@ function DashboardPage() {
                         </Link>
                         <Link className="surface-card quick-link-card" to="/applications" style={{ textDecoration: 'none', color: 'inherit' }}>
                             <div className="badge-row" style={{ marginBottom: '0.5rem' }}>
-                                <span className="icon-tile"><IconSend size={18} /></span>
+                                <span className="icon-tile"><IconCheck size={18} /></span>
                                 <strong>Applied Jobs</strong>
                             </div>
-                            <p className="muted-text">{submitted} submitted · {awaitingApproval} awaiting approval.</p>
-                        </Link>
-                        <Link className="surface-card quick-link-card" to="/workflow" style={{ textDecoration: 'none', color: 'inherit' }}>
-                            <div className="badge-row" style={{ marginBottom: '0.5rem' }}>
-                                <span className="icon-tile"><IconPlay size={18} /></span>
-                                <strong>Workflow</strong>
-                            </div>
-                            <p className="muted-text">Inspect automation runs step by step.</p>
+                            <p className="muted-text">Track deadlines on jobs you applied to.</p>
                         </Link>
                     </div>
                 </section>
 
-                <section aria-label="Pending actions">
-                    <p className="section-label">PENDING ACTIONS</p>
-                    {hasActions ? (
-                        <article className="surface-card">
-                            <ul className="action-summary" style={{ listStyle: 'none', display: 'grid', gap: '0.65rem' }}>
-                                {awaitingApproval > 0 && (
-                                    <li className="job-card__header" style={{ marginBottom: 0 }}>
-                                        <span>{awaitingApproval} applications awaiting your approval</span>
-                                        <Link className="button secondary-button" to="/applications">
-                                            Review <IconArrowRight size={14} />
-                                        </Link>
-                                    </li>
-                                )}
-                                {manualAction > 0 && (
-                                    <li className="job-card__header" style={{ marginBottom: 0 }}>
-                                        <span>{manualAction} applications need manual action</span>
-                                        <Link className="button secondary-button" to="/applications">
-                                            Review <IconArrowRight size={14} />
-                                        </Link>
-                                    </li>
-                                )}
-                                {submitted > 0 && (
-                                    <li className="job-card__header" style={{ marginBottom: 0 }}>
-                                        <span>{submitted} submitted applications</span>
-                                        <Link className="button secondary-button" to="/applications">
-                                            View <IconArrowRight size={14} />
-                                        </Link>
-                                    </li>
-                                )}
-                            </ul>
-                        </article>
-                    ) : (
-                        <EmptyState
-                            icon={<IconCheck size={24} />}
-                            title="Nothing pending"
-                            description="Ready to apply to new jobs? Discover and score opportunities tailored to your profile."
-                            ctaLabel="Browse jobs"
-                            ctaTo="/jobs"
-                        />
-                    )}
-                </section>
             </div>
         </main>
     );
