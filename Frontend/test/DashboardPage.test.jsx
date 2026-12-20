@@ -1,10 +1,11 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import DashboardPage from '../src/features/dashboard/pages/DashboardPage.jsx';
 import * as dashboardApi from '../src/features/dashboard/services/dashboard.api.js';
 import * as appliedJobsApi from '../src/features/applications/services/appliedJobs.api.js';
+import * as resumeIntelligenceApi from '../src/features/resume-intelligence/services/resumeIntelligence.api.js';
 
 vi.mock('../src/features/dashboard/services/dashboard.api.js', () => ({
     getCandidateProfile: vi.fn()
@@ -13,6 +14,11 @@ vi.mock('../src/features/dashboard/services/dashboard.api.js', () => ({
 vi.mock('../src/features/applications/services/appliedJobs.api.js', () => ({
     getAppliedSummary: vi.fn().mockResolvedValue({ total: 0, closingSoon: 0, pastDeadline: 0 }),
     listAppliedJobs: vi.fn().mockResolvedValue({ items: [] })
+}));
+
+vi.mock('../src/features/resume-intelligence/services/resumeIntelligence.api.js', () => ({
+    updatePreferredLocation: vi.fn(),
+    updateCandidateProfile: vi.fn()
 }));
 
 afterEach(() => {
@@ -85,5 +91,55 @@ describe('DashboardPage', () => {
             expect(screen.getByText(/1 applied job closes within 2 days\./i)).toBeTruthy();
         });
         expect(screen.getByText(/Applied to Backend Intern at Acme/i)).toBeTruthy();
+    });
+
+    it('prioritizes explicit targetJobProfiles title over experience/training and allows inline Refine', async () => {
+        dashboardApi.getCandidateProfile.mockResolvedValue({
+            data: {
+                candidateProfile: {
+                    personalInfo: { fullName: 'Aarav Sharma' },
+                    experience: [{
+                        role: 'Full Stack Web Development Bootcamp Training',
+                        company: 'Bootcamp Inc',
+                        endDate: null
+                    }],
+                    skills: { technical: ['Core Java', 'C++', 'Python', 'JavaScript', 'TypeScript'] },
+                    targetJobProfiles: [{ targetTitle: 'Full Stack Developer' }]
+                }
+            }
+        });
+        resumeIntelligenceApi.updateCandidateProfile.mockResolvedValue({
+            data: {
+                candidateProfile: {
+                    personalInfo: { fullName: 'Aarav Sharma' },
+                    targetJobProfiles: [{ targetTitle: 'Full Stack Software Engineer' }]
+                }
+            }
+        });
+
+        render(
+            <MemoryRouter>
+                <DashboardPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Full Stack Developer')).toBeTruthy();
+        });
+        expect(screen.queryByText(/Bootcamp Training/i)).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Refine' }));
+        const input = screen.getByLabelText('Target job role');
+        expect(input.value).toBe('Full Stack Developer');
+
+        fireEvent.change(input, { target: { value: 'Full Stack Software Engineer' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Save role' }));
+
+        await waitFor(() => {
+            expect(resumeIntelligenceApi.updateCandidateProfile).toHaveBeenCalledWith({
+                targetJobProfiles: [{ targetTitle: 'Full Stack Software Engineer' }]
+            });
+            expect(screen.getByText('Full Stack Software Engineer')).toBeTruthy();
+        });
     });
 });

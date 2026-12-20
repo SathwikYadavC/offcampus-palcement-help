@@ -73,7 +73,7 @@ async function markApplied(
     const saved = await appliedJobModel.findOneAndUpdate(
         { userId, jobId },
         update,
-        { upsert: true, new: true, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
     );
 
     return saved;

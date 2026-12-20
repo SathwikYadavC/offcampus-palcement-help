@@ -181,7 +181,7 @@ async function updatePreferredLocation({
         : candidateProfileModel.findOneAndUpdate(
             { user: userId },
             { $set: { preferredLocation } },
-            { new: true }
+            { returnDocument: 'after' }
         );
 }
 
@@ -230,7 +230,7 @@ async function updateCandidateProfileSections({
         : await candidateProfileModel.findOneAndUpdate(
             { user: userId },
             { $set: setPayload },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
     if (updates.skills) {

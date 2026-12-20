@@ -447,4 +447,94 @@ describe('JobsPage', () => {
             });
         });
     });
+
+    it('handles persisted findJobLinks response, empty state Try again, and visible API error', async () => {
+        jobsApi.listJobs.mockResolvedValue({ jobs: [], pagination: { page: 1, limit: 10, total: 0, totalPages: 1 } });
+        matchingApi.listMatches.mockResolvedValue({ matches: [] });
+        jobFinderApi.findJobLinks
+            .mockRejectedValueOnce({ response: { data: { message: 'All configured job sources failed to respond.' } } })
+            .mockResolvedValueOnce({ jobs: [], diagnostics: { successfulSources: ['remotive'], failedSources: [] } })
+            .mockResolvedValueOnce({
+                jobs: [{ _id: 'j_persisted', role: { title: 'Node Dev' }, company: { name: 'Alpha' } }],
+                matched: 1,
+                diagnostics: { successfulSources: ['remotive'], failedSources: [] }
+            });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'No jobs discovered yet' })).toBeTruthy();
+        });
+
+        // 1. Error is visible
+        fireEvent.click(screen.getAllByRole('button', { name: 'Find jobs for my profile' })[0]);
+        await waitFor(() => {
+            expect(screen.getByRole('alert').textContent).toContain('All configured job sources failed to respond.');
+        });
+
+        // 2. Empty result shows Try again
+        fireEvent.click(screen.getAllByRole('button', { name: 'Find jobs for my profile' })[0]);
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'No jobs found for your current search preferences' })).toBeTruthy();
+        });
+
+        // 3. Retry with persisted jobs refreshes directly without calling discoverJobs
+        fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+        await waitFor(() => {
+            expect(screen.getByRole('status').textContent).toContain('Found 1 jobs and matched 1.');
+        });
+        expect(jobsApi.discoverJobs).not.toHaveBeenCalled();
+    });
+
+    it('shows target-role empty state and handles missing target role', async () => {
+        resumeIntelligenceApi.getCandidateProfile.mockResolvedValue({
+            data: { candidateProfile: { targetJobProfiles: [{ targetTitle: 'Full Stack Developer' }] } }
+        });
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [],
+            targetRole: 'Full Stack Developer',
+            targetRoleMissing: false,
+            pagination: { page: 1, limit: 10, total: 0, totalPages: 0 }
+        });
+        matchingApi.listMatches.mockResolvedValue({ matches: [] });
+        jobFinderApi.findJobLinks.mockResolvedValue({ jobs: [] });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText('Target Role: Full Stack Developer')).toBeTruthy();
+        });
+
+        fireEvent.click(screen.getAllByRole('button', { name: 'Find jobs for my profile' })[0]);
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'No jobs found for Full Stack Developer right now.' })).toBeTruthy();
+        });
+
+        cleanup();
+        jobsApi.listJobs.mockResolvedValue({
+            jobs: [],
+            targetRole: null,
+            targetRoleMissing: true,
+            pagination: { page: 1, limit: 10, total: 0, totalPages: 0 }
+        });
+
+        render(
+            <MemoryRouter>
+                <JobsPage />
+            </MemoryRouter>
+        );
+
+        await waitFor(() => {
+            expect(screen.getByRole('heading', { name: 'Set your Expected Job Role' })).toBeTruthy();
+        });
+        expect(screen.getByRole('link', { name: 'Go to Dashboard' }).getAttribute('href')).toBe('/dashboard');
+    });
 });

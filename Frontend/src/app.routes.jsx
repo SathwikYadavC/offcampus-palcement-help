@@ -14,6 +14,8 @@ import JobsPage from "./features/jobs/pages/JobsPage";
 import MyResumesPage from "./features/resumes/pages/MyResumesPage";
 import ManualApplyPage from "./features/manual-apply/pages/ManualApplyPage";
 import AppliedJobsPage from "./features/applications/pages/AppliedJobsPage";
+import AdminWhatsappJobsPage from "./features/admin/pages/AdminWhatsappJobsPage";
+import SuggestedJobsPage from "./features/jobs/pages/SuggestedJobsPage";
 
 export const router = createBrowserRouter([
     {
@@ -62,6 +64,14 @@ export const router = createBrowserRouter([
             {
                 path: "/applications",
                 element: <ProtectedRoute requireProfile><AppliedJobsPage /></ProtectedRoute>
+            },
+            {
+                path: "/suggested-jobs",
+                element: <ProtectedRoute requireProfile><SuggestedJobsPage /></ProtectedRoute>
+            },
+            {
+                path: "/admin/whatsapp-jobs",
+                element: <ProtectedRoute requireAdmin><AdminWhatsappJobsPage /></ProtectedRoute>
             },
             {
                 path: "/interview",

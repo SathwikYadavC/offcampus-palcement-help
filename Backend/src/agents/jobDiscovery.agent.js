@@ -530,6 +530,46 @@ async function discoverFromRss(feedUrl, { fetchFn = fetch } = {}) {
     });
 }
 
+function normalizeHimalayasPayload(payload, source) {
+    const rawItems = payload?.jobs || [];
+    if (!Array.isArray(rawItems)) {
+        throw new JobDiscoveryError('Himalayas API returned an unexpected payload shape.', 502, 'INVALID_API_PAYLOAD');
+    }
+    return rawItems.map((item) => {
+        const locRestrictions = Array.isArray(item.locationRestrictions) && item.locationRestrictions.length > 0
+            ? item.locationRestrictions.join(', ')
+            : 'Remote';
+        const minSal = typeof item.minSalary === 'number' ? item.minSalary : undefined;
+        const maxSal = typeof item.maxSalary === 'number' ? item.maxSalary : undefined;
+
+        return {
+            externalId: item.guid ? String(item.guid) : undefined,
+            title: item.title,
+            company: item.companyName,
+            companyLogo: item.companyLogo || undefined,
+            description: stripHtml(item.description || item.excerpt || ''),
+            summary: item.excerpt ? stripHtml(item.excerpt) : undefined,
+            url: item.applicationLink || item.guid || source.url,
+            applyUrl: item.applicationLink || item.guid || source.url,
+            sourceUrl: item.guid || item.applicationLink || source.url,
+            location: locRestrictions,
+            employmentType: item.employmentType,
+            experienceLevel: Array.isArray(item.seniority) ? item.seniority[0] : undefined,
+            postedAt: item.pubDate ? new Date(item.pubDate * 1000).toISOString() : undefined,
+            ...(minSal !== undefined || maxSal !== undefined
+                ? {
+                    salary: {
+                        ...(minSal !== undefined ? { min: minSal } : {}),
+                        ...(maxSal !== undefined ? { max: maxSal } : {}),
+                        ...(item.currency ? { currency: String(item.currency) } : {}),
+                        period: 'year'
+                    }
+                }
+                : {})
+        };
+    });
+}
+
 function normalizeRemotivePayload(payload, source) {
     const rawItems = Array.isArray(payload) ? payload : payload?.jobs || [];
     if (!Array.isArray(rawItems)) {
@@ -657,7 +697,8 @@ async function discoverFromApi(source, { fetchFn = fetch, timeoutMs = 15000 } = 
     const normalizers = {
         remotive: normalizeRemotivePayload,
         arbeitnow: normalizeArbeitnowPayload,
-        jobicy: normalizeJobicyPayload
+        jobicy: normalizeJobicyPayload,
+        himalayas: normalizeHimalayasPayload
     };
     const key = String(source.name || '').toLowerCase();
     const normalizer = normalizers[key];
@@ -699,7 +740,8 @@ async function discoverFromUrl(url, { extractJobDescriptionFromUrlFn = null } = 
 async function discoverJobs(sources, {
     fetchFn = fetch,
     aiClient = null,
-    extractJobDescriptionFromUrlFn = null
+    extractJobDescriptionFromUrlFn = null,
+    maxItemsPerSource = null
 } = {}) {
     if (!Array.isArray(sources)) {
         throw new JobDiscoveryError('sources must be an array.', 400, 'INVALID_SOURCES');
@@ -738,13 +780,16 @@ async function discoverJobs(sources, {
         }
 
         const { rawItems } = result.value;
+        const boundedItems = typeof maxItemsPerSource === 'number' && maxItemsPerSource > 0
+            ? rawItems.slice(0, maxItemsPerSource)
+            : rawItems;
         const sourceMeta = {
             type: source.type,
             name: source.name || source.type.toUpperCase(),
             url: source.url
         };
 
-        for (const rawItem of rawItems) {
+        for (const rawItem of boundedItems) {
             try {
                 const normalized = await normalizeListing(rawItem, sourceMeta, { aiClient });
                 if (!seenFingerprints.has(normalized.fingerprint)) {
@@ -776,9 +821,11 @@ module.exports = {
     normalizeRemotivePayload,
     normalizeArbeitnowPayload,
     normalizeJobicyPayload,
+    normalizeHimalayasPayload,
     discoverFromUrl,
     normalizeListing,
     computeFingerprint,
+    computeExtractionConfidence,
     extractSkillsDeterministically,
     extractDeadlineAt,
     discoverJobs

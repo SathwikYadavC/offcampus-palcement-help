@@ -14,7 +14,7 @@ const userJobLinkSchema = new mongoose.Schema({
     },
     source: {
         type: String,
-        enum: ['ai_finder', 'manual_apply', 'discovery', 'backfill'],
+        enum: ['ai_finder', 'manual_apply', 'discovery', 'backfill', 'whatsapp_official'],
         default: 'discovery'
     },
     discoveredAt: {

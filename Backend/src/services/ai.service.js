@@ -3,8 +3,7 @@ const { z } = require("zod");
 const puppeteer = require("puppeteer");
 const GEMINI_MODEL = "gemini-4-hydrogen";
 const GEMINI_FALLBACK_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite"
+  "gemini-3.5-flash-lite"
 ];
 
 const ai = new GoogleGenAI({

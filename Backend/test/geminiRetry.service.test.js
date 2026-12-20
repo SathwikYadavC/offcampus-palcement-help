@@ -106,7 +106,7 @@ test('callGeminiWithRetry applies backoff delay within [baseDelayMs, maxDelayMs 
 
 test('ai.service exports unchanged GEMINI_MODEL and expected GEMINI_FALLBACK_MODELS', () => {
     assert.equal(GEMINI_MODEL, 'gemini-4-hydrogen');
-    assert.deepEqual(GEMINI_FALLBACK_MODELS, ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']);
+    assert.deepEqual(GEMINI_FALLBACK_MODELS, ['gemini-3.5-flash-lite']);
 });
 
 for (const status of [503, 502, 429]) {
@@ -177,8 +177,8 @@ test('callGeminiWithRetry retries whole chain after all models fail once and suc
     assert.deepEqual(modelsCalled, [
         'gemini-4-hydrogen',
         'gemini-3.5-flash-lite',
-        'gemini-2.5-flash-lite',
-        'gemini-4-hydrogen'
+        'gemini-4-hydrogen',
+        'gemini-3.5-flash-lite'
     ]);
 });
 
@@ -197,18 +197,18 @@ test('callGeminiWithRetry throws last error after bounded chain attempts when al
             baseDelayMs: 1,
             maxDelayMs: 5
         }),
-        (err) => err.status === 503 && err.message === 'Outage on gemini-2.5-flash-lite'
+        (err) => err.status === 503 && err.message === 'Outage on gemini-3.5-flash-lite'
     );
 
-    assert.equal(modelsCalled.length, 9);
+    assert.equal(modelsCalled.length, 6);
     assert.deepEqual(modelsCalled, [
-        'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite',
-        'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite',
-        'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'
+        'gemini-4-hydrogen', 'gemini-3.5-flash-lite',
+        'gemini-4-hydrogen', 'gemini-3.5-flash-lite',
+        'gemini-4-hydrogen', 'gemini-3.5-flash-lite'
     ]);
 });
 
-test('callGeminiWithRetry defaults to 2 chain attempts (6 calls) when fallbackModels is provided', async () => {
+test('callGeminiWithRetry defaults to 2 chain attempts (4 calls) when fallbackModels is provided', async () => {
     const modelsCalled = [];
     await assert.rejects(
         () => callGeminiWithRetry(async ({ model }) => {
@@ -225,5 +225,5 @@ test('callGeminiWithRetry defaults to 2 chain attempts (6 calls) when fallbackMo
         (err) => err.status === 503
     );
 
-    assert.equal(modelsCalled.length, 6);
+    assert.equal(modelsCalled.length, 4);
 });

@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { getCandidateProfile } from '../services/dashboard.api.js';
-import { updatePreferredLocation } from '../../resume-intelligence/services/resumeIntelligence.api.js';
+import {
+    updateCandidateProfile,
+    updatePreferredLocation
+} from '../../resume-intelligence/services/resumeIntelligence.api.js';
 import { getAppliedSummary, listAppliedJobs } from '../../applications/services/appliedJobs.api.js';
 import StatusStrip from '../../../components/StatusStrip.jsx';
 import SectionHeader from '../../../components/SectionHeader.jsx';
@@ -16,11 +19,19 @@ import {
 } from '../../../components/icons.jsx';
 
 /**
- * Derives expected job role deterministically in the frontend from
- * CandidateProfile.experience and top technical skills.
+ * Derives expected job role deterministically in the frontend.
+ * Prioritizes the user's explicitly saved Target Job Profile (`targetJobProfiles[0].targetTitle`)
+ * before falling back to experience + top technical skills.
  */
 export function deriveExpectedRole(profile) {
     if (!profile) return 'Based on your profile';
+    const explicitTarget = Array.isArray(profile.targetJobProfiles)
+        ? profile.targetJobProfiles.find((t) => t?.targetTitle && String(t.targetTitle).trim())
+        : null;
+    if (explicitTarget) {
+        return String(explicitTarget.targetTitle).trim();
+    }
+
     const exp = Array.isArray(profile.experience) ? [...profile.experience] : [];
     const topSkills = (profile.skills?.technical || []).slice(0, 5);
     const skillText = topSkills.join(', ');
@@ -47,6 +58,20 @@ export function deriveExpectedRole(profile) {
         : `Expected role: ${latestRole}`;
 }
 
+function suggestTargetRoles(currentInput) {
+    const base = String(currentInput || '').trim().toLowerCase();
+    if (base.includes('full')) {
+        return ['Full Stack Developer', 'Full Stack Software Engineer', 'Frontend Developer', 'Backend Developer'];
+    }
+    if (base.includes('front')) {
+        return ['Frontend Developer', 'React Developer', 'Full Stack Developer'];
+    }
+    if (base.includes('back')) {
+        return ['Backend Developer', 'Node.js Developer', 'Full Stack Developer'];
+    }
+    return ['Full Stack Developer', 'Backend Developer', 'Frontend Developer', 'Software Developer'];
+}
+
 function getInitials(name) {
     const parts = String(name || 'C').trim().split(/\s+/).filter(Boolean);
     return parts.slice(0, 2).map((p) => p[0].toUpperCase()).join('');
@@ -61,6 +86,9 @@ function DashboardPage() {
     const [preferredCity, setPreferredCity] = useState('');
     const [preferredRemoteOnly, setPreferredRemoteOnly] = useState(false);
     const [locationSaved, setLocationSaved] = useState(false);
+    const [editingRole, setEditingRole] = useState(false);
+    const [targetRoleInput, setTargetRoleInput] = useState('');
+    const [roleSaved, setRoleSaved] = useState(false);
     const [appliedSummary, setAppliedSummary] = useState({ total: 0, closingSoon: 0, pastDeadline: 0 });
     const [closingSoonJobs, setClosingSoonJobs] = useState([]);
 
@@ -81,6 +109,8 @@ function DashboardPage() {
                     setPreferredCity(preferred.city || '');
                     setPreferredRemoteOnly(Boolean(preferred.remoteOnly));
                 }
+                const explicitRole = candidateProfile?.targetJobProfiles?.[0]?.targetTitle || '';
+                setTargetRoleInput(explicitRole);
                 setAppliedSummary({
                     total: summaryRes?.total ?? 0,
                     closingSoon: summaryRes?.closingSoon ?? 0,
@@ -163,6 +193,33 @@ function DashboardPage() {
         }
     };
 
+    const handleSaveExpectedRole = async (event) => {
+        event.preventDefault();
+        const trimmed = targetRoleInput.trim();
+        if (!trimmed) {
+            setError('Please enter a target job role.');
+            return;
+        }
+        setError('');
+        setRoleSaved(false);
+        try {
+            const existingTargets = Array.isArray(profile?.targetJobProfiles)
+                ? [...profile.targetJobProfiles]
+                : [];
+            if (existingTargets.length > 0) {
+                existingTargets[0] = { ...existingTargets[0], targetTitle: trimmed };
+            } else {
+                existingTargets.push({ targetTitle: trimmed });
+            }
+            const response = await updateCandidateProfile({ targetJobProfiles: existingTargets });
+            setProfile(response?.data?.candidateProfile || response?.profile || profile);
+            setEditingRole(false);
+            setRoleSaved(true);
+        } catch (err) {
+            setError(err.response?.data?.message || 'Could not save expected job role.');
+        }
+    };
+
     return (
         <main className="applymate-page">
             <div className="page-shell">
@@ -209,24 +266,29 @@ function DashboardPage() {
                         {editingLocation && (
                             <form onSubmit={handleSavePreferredLocation} className="stack-form" style={{ marginTop: '0.75rem' }}>
                                 <div className="form-field">
-                                    <label htmlFor="dashboard-preferred-country">Country</label>
+                                    <label className="form-label" htmlFor="dashboard-preferred-country">Country</label>
                                     <input
                                         id="dashboard-preferred-country"
+                                        className="form-input"
                                         value={preferredCountry}
                                         onChange={(e) => setPreferredCountry(e.target.value)}
+                                        placeholder="e.g., India"
                                     />
                                 </div>
                                 <div className="form-field">
-                                    <label htmlFor="dashboard-preferred-city">City</label>
+                                    <label className="form-label" htmlFor="dashboard-preferred-city">City</label>
                                     <input
                                         id="dashboard-preferred-city"
+                                        className="form-input"
                                         value={preferredCity}
                                         onChange={(e) => setPreferredCity(e.target.value)}
+                                        placeholder="e.g., Hyderabad"
                                     />
                                 </div>
-                                <label className="badge-row" style={{ cursor: 'pointer' }}>
+                                <label className="form-check">
                                     <input
                                         type="checkbox"
+                                        className="form-checkbox"
                                         checked={preferredRemoteOnly}
                                         onChange={(e) => setPreferredRemoteOnly(e.target.checked)}
                                     />
@@ -251,7 +313,57 @@ function DashboardPage() {
                             <span className="icon-tile"><IconBriefcase size={18} /></span>
                         </div>
                         <p className="expected-role" style={{ marginBottom: '1rem' }}>{expectedRoleText}</p>
-                        <Link className="button secondary-button" to="/onboarding">Refine</Link>
+                        {!editingRole ? (
+                            <div className="action-row">
+                                <button
+                                    type="button"
+                                    className="button secondary-button"
+                                    onClick={() => {
+                                        setRoleSaved(false);
+                                        setEditingRole(true);
+                                    }}
+                                >
+                                    Refine
+                                </button>
+                                {roleSaved && <span className="good-text" role="status">Saved</span>}
+                            </div>
+                        ) : (
+                            <form onSubmit={handleSaveExpectedRole} className="stack-form">
+                                <div className="form-field">
+                                    <label htmlFor="dashboard-expected-role">Target job role</label>
+                                    <input
+                                        id="dashboard-expected-role"
+                                        className="form-input"
+                                        value={targetRoleInput}
+                                        onChange={(e) => setTargetRoleInput(e.target.value)}
+                                        placeholder="e.g., Full Stack Developer"
+                                    />
+                                </div>
+                                <div className="chip-list" aria-label="Role suggestions">
+                                    {suggestTargetRoles(targetRoleInput).map((suggestion) => (
+                                        <button
+                                            key={suggestion}
+                                            type="button"
+                                            className="chip"
+                                            style={{ cursor: 'pointer' }}
+                                            onClick={() => setTargetRoleInput(suggestion)}
+                                        >
+                                            {suggestion}
+                                        </button>
+                                    ))}
+                                </div>
+                                <div className="action-row">
+                                    <button type="submit" className="button primary-button">Save role</button>
+                                    <button
+                                        type="button"
+                                        className="button secondary-button"
+                                        onClick={() => setEditingRole(false)}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </form>
+                        )}
                     </article>
 
                     <article className="surface-card">

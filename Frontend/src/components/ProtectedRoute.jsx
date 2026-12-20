@@ -3,7 +3,7 @@ import { Navigate } from 'react-router';
 import { useAuth } from '../features/auth/hooks/useAuth.js';
 import { getCandidateProfile } from '../features/resume-intelligence/services/resumeIntelligence.api.js';
 
-function ProtectedRoute({ children, requireProfile = false }) {
+function ProtectedRoute({ children, requireProfile = false, requireAdmin = false }) {
     const { loading, user } = useAuth();
     const [profileStatus, setProfileStatus] = useState(requireProfile ? 'checking' : 'ready');
 
@@ -50,6 +50,10 @@ function ProtectedRoute({ children, requireProfile = false }) {
 
     if (!user || profileStatus === 'unauthenticated') {
         return <Navigate to="/login" replace />;
+    }
+
+    if (requireAdmin && user.role !== 'admin') {
+        return <Navigate to="/dashboard" replace />;
     }
 
     if (requireProfile && profileStatus === 'missing') {

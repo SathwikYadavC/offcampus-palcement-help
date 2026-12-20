@@ -33,7 +33,7 @@ async function registerUserController(req, res) {
     });
 
     const token = jwt.sign(
-        { id: user._id, username: user.username },
+        { id: user._id, username: user.username, role: user.role || 'user' },
         process.env.JWT_SECRET,
         { expiresIn: '3d' }
     ); 
@@ -46,7 +46,8 @@ async function registerUserController(req, res) {
             id: user._id,
             username: user.username,
             email: user.email,
-            skills: user.skills
+            skills: user.skills,
+            role: user.role || 'user'
         },
     })
 
@@ -75,7 +76,7 @@ async function loginUserController(req, res) {
     }
 
     const token = jwt.sign(
-        { id: user._id, username: user.username },
+        { id: user._id, username: user.username, role: user.role || 'user' },
         process.env.JWT_SECRET,
         { expiresIn: '3d' }
     );
@@ -88,7 +89,8 @@ async function loginUserController(req, res) {
             id: user._id,
             username: user.username,
             email: user.email,
-            skills: user.skills
+            skills: user.skills,
+            role: user.role || 'user'
         },
     })
 }
@@ -124,7 +126,8 @@ async function getUserController(req, res) {
             id: user._id,
             username: user.username,
             email: user.email,
-            skills: user.skills
+            skills: user.skills,
+            role: user.role || 'user'
         },
     })
 }

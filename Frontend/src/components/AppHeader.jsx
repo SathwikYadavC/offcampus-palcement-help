@@ -19,9 +19,13 @@ function AppHeader() {
     const navItems = [
         { to: '/dashboard', label: 'Dashboard' },
         { to: '/jobs', label: 'Jobs' },
+        { to: '/suggested-jobs', label: 'Suggested Jobs' },
         { to: '/apply/manual', label: 'Manual Apply' },
         { to: '/resumes', label: 'My Resumes' },
-        { to: '/applications', label: 'Applied Jobs' }
+        { to: '/applications', label: 'Applied Jobs' },
+        ...(user?.role === 'admin'
+            ? [{ to: '/admin/whatsapp-jobs', label: 'Admin Jobs' }]
+            : [])
     ];
 
     return (

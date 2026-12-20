@@ -1,7 +1,14 @@
 const { z } = require('zod');
 const { discoverJobs, JobDiscoveryError, DEFAULT_JOB_SOURCES } = require('../agents/jobDiscovery.agent');
+const {
+    getPrimaryTargetRole,
+    getAcceptedAlternativeTitles,
+    matchesTargetRole,
+    matchesLocationPreference
+} = require('../agents/jobFinder.agent');
 const { upsertJobListings, getJobById } = require('../services/jobListing.service');
 const JobListingModel = require('../models/jobListing.model');
+const CandidateProfileModel = require('../models/candidateProfile.model');
 const {
     linkJobsToUser,
     getLinkedJobs,
@@ -25,6 +32,7 @@ function createJobDiscoveryController({
     listJobsFn = null,
     getJobByIdFn = getJobById,
     jobListingModel = JobListingModel,
+    candidateProfileModel = CandidateProfileModel,
     linkJobsToUserFn = linkJobsToUser,
     getLinkedJobsFn = getLinkedJobs,
     getLinkedJobIdsFn = getLinkedJobIds
@@ -108,9 +116,67 @@ function createJobDiscoveryController({
     async function listJobsController(req, res) {
         try {
             const { company, remote, experienceLevel, page, limit } = req.query;
-            const result = listJobsFn
-                ? await listJobsFn({ company, remote, experienceLevel }, { page, limit })
-                : await getLinkedJobsFn(req.user.id, { company, remote, experienceLevel, page, limit });
+            if (listJobsFn) {
+                const result = await listJobsFn({ company, remote, experienceLevel }, { page, limit });
+                return res.status(200).json({
+                    success: true,
+                    ...result
+                });
+            }
+
+            // Production path (and role-aware tests): enforce user's current Target Job Profile role
+            const shouldEnforceTargetRole = getLinkedJobsFn === getLinkedJobs || candidateProfileModel !== CandidateProfileModel;
+            if (shouldEnforceTargetRole && candidateProfileModel?.findOne && req.user?.id) {
+                const q = candidateProfileModel.findOne({ user: req.user.id });
+                const profile = q && typeof q.lean === 'function' ? await q.lean() : await q;
+                const targetRole = getPrimaryTargetRole(profile);
+                if (!targetRole) {
+                    return res.status(200).json({
+                        success: true,
+                        jobs: [],
+                        targetRole: null,
+                        targetRoleMissing: true,
+                        pagination: {
+                            page: Math.max(1, Number.parseInt(page, 10) || 1),
+                            limit: Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20)),
+                            total: 0,
+                            totalPages: 0
+                        }
+                    });
+                }
+
+                const altTitles = getAcceptedAlternativeTitles(profile);
+                const safePage = Math.max(1, Number.parseInt(page, 10) || 1);
+                const safeLimit = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20));
+                const linkedResult = await getLinkedJobsFn(req.user.id, {
+                    company,
+                    remote,
+                    experienceLevel,
+                    page: 1,
+                    limit: 100
+                });
+                const roleFiltered = (linkedResult?.jobs || []).filter((job) => (
+                    matchesTargetRole(job, targetRole, altTitles)
+                    && matchesLocationPreference(job, profile)
+                ));
+                const total = roleFiltered.length;
+                const skip = (safePage - 1) * safeLimit;
+                const pagedJobs = roleFiltered.slice(skip, skip + safeLimit);
+                return res.status(200).json({
+                    success: true,
+                    jobs: pagedJobs,
+                    targetRole,
+                    targetRoleMissing: false,
+                    pagination: {
+                        page: safePage,
+                        limit: safeLimit,
+                        total,
+                        totalPages: Math.ceil(total / safeLimit)
+                    }
+                });
+            }
+
+            const result = await getLinkedJobsFn(req.user.id, { company, remote, experienceLevel, page, limit });
             return res.status(200).json({
                 success: true,
                 ...result

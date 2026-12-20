@@ -105,6 +105,8 @@ function JobsPage() {
     const [sortBy, setSortBy] = useState('best');
     const [error, setError] = useState('');
     const [preferredLocation, setPreferredLocation] = useState(null);
+    const [targetRole, setTargetRole] = useState('');
+    const [targetRoleMissing, setTargetRoleMissing] = useState(false);
     const [locationFilter, setLocationFilter] = useState('all');
     const [customLocation, setCustomLocation] = useState('');
     const [appliedByJobId, setAppliedByJobId] = useState({});
@@ -127,6 +129,11 @@ function JobsPage() {
             setMatches(matchesRes?.matches || []);
             setPagination(jobsRes?.pagination || { page: pageNum, limit: 10, total: 0, totalPages: 1 });
             setPreferredLocation(profileRes?.data?.candidateProfile?.preferredLocation || null);
+            const resolvedRole = jobsRes?.targetRole
+                || profileRes?.data?.candidateProfile?.targetJobProfiles?.find((t) => t?.targetTitle?.trim())?.targetTitle?.trim()
+                || '';
+            setTargetRole(resolvedRole);
+            setTargetRoleMissing(Boolean(jobsRes?.targetRoleMissing));
             const appliedMap = {};
             for (const item of appliedRes?.items || []) {
                 const key = String(item.jobId?._id || item.jobId);
@@ -219,13 +226,29 @@ function JobsPage() {
         setFinderSummary(null);
         try {
             const foundRes = await findJobLinks({});
-            const links = Array.isArray(foundRes?.jobs) ? foundRes.jobs : [];
+            const foundItems = Array.isArray(foundRes?.jobs) ? foundRes.jobs : [];
             setHasSearched(true);
 
-            if (links.length === 0) {
+            if (foundItems.length === 0) {
                 setFinderSummary({
                     isError: false,
-                    text: 'No jobs found for your profile.'
+                    text: 'No jobs found for your current search preferences. Try expanding your preferred locations or target job titles.'
+                });
+                await loadPage(1);
+                return;
+            }
+
+            // If backend already persisted & matched the listings (Phase 15 pipeline), refresh directly
+            const alreadyPersisted = foundItems.every((item) => Boolean(item?._id));
+            if (alreadyPersisted) {
+                const matchedCount = foundRes?.matched ?? foundItems.length;
+                const failedSources = foundRes?.diagnostics?.failedSources || [];
+                const failedNote = failedSources.length > 0
+                    ? ` (${failedSources.length} source(s) unavailable)`
+                    : '';
+                setFinderSummary({
+                    isError: false,
+                    text: `Found ${foundItems.length} jobs and matched ${matchedCount}.${failedNote}`
                 });
                 await loadPage(1);
                 return;
@@ -233,7 +256,7 @@ function JobsPage() {
 
             let failedCount = 0;
             const discoveredListings = [];
-            for (const link of links) {
+            for (const link of foundItems) {
                 if (!link?.url) {
                     failedCount += 1;
                     continue;
@@ -355,7 +378,9 @@ function JobsPage() {
                     eyebrow="JOB DISCOVERY"
                     title="Discovered"
                     accent="Opportunities"
-                    subhead="Indian jobs matched against your profile."
+                    subhead={targetRole
+                        ? `Target Role: ${targetRole}`
+                        : 'Configure your Expected Job Role to see targeted opportunities.'}
                     action={findJobsBtn}
                 />
 
@@ -403,20 +428,34 @@ function JobsPage() {
                         <SkeletonCard lines={3} />
                         <SkeletonCard lines={3} />
                     </div>
+                ) : targetRoleMissing ? (
+                    <EmptyState
+                        icon={<IconSearch size={26} />}
+                        title="Set your Expected Job Role"
+                        description="Please configure your desired job role in your Target Job Profile before searching for jobs."
+                        ctaLabel="Go to Dashboard"
+                        ctaTo="/dashboard"
+                    />
                 ) : jobs.length === 0 ? (
                     hasSearched ? (
                         <EmptyState
                             icon={<IconSearch size={26} />}
-                            title="No jobs found for your profile"
-                            description="No jobs found for your profile. Try updating your skills or preferred location on the dashboard."
-                            ctaLabel="Update profile"
-                            ctaTo="/dashboard"
+                            title={targetRole
+                                ? `No jobs found for ${targetRole} right now.`
+                                : 'No jobs found for your current search preferences'}
+                            description={targetRole
+                                ? `No working job sources returned matching ${targetRole} listings. Try again shortly.`
+                                : 'No working job sources returned matching results. Try expanding your preferred locations or target job titles, or try again.'}
+                            ctaLabel="Try again"
+                            onClick={handleFindJobs}
                         />
                     ) : (
                         <EmptyState
                             icon={<IconSearch size={26} />}
-                            title="No jobs discovered yet"
-                            description="Click Find jobs for my profile to discover Indian opportunities tailored to your skills."
+                            title={targetRole ? `No ${targetRole} jobs discovered yet` : 'No jobs discovered yet'}
+                            description={targetRole
+                                ? `Click Find jobs for my profile to search for ${targetRole} opportunities.`
+                                : 'Click Find jobs for my profile to discover opportunities tailored to your Target Job Profile.'}
                             ctaLabel="Find jobs for my profile"
                             onClick={handleFindJobs}
                         />
@@ -519,15 +558,10 @@ function JobsPage() {
                                 <label className="badge-row" style={{ fontSize: '0.9rem' }}>
                                     <span className="muted-text">Sort:</span>
                                     <select
+                                        className="form-input form-select"
                                         value={sortBy}
                                         onChange={(e) => setSortBy(e.target.value)}
-                                        style={{
-                                            background: '#202636',
-                                            color: '#f4f6fb',
-                                            border: '1px solid #2b3340',
-                                            borderRadius: '8px',
-                                            padding: '0.35rem 0.6rem'
-                                        }}
+                                        style={{ width: 'auto', minHeight: '36px', height: '36px', padding: '0 0.65rem' }}
                                     >
                                         <option value="best">Best match</option>
                                         <option value="newest">Newest</option>

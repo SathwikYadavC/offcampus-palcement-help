@@ -21,6 +21,8 @@ const resumeOptimizationRouter = require('./routes/resumeOptimization.routes');
 const applicationPreparationRouter = require('./routes/applicationPreparation.routes');
 const appliedJobRouter = require('./routes/appliedJob.routes');
 const jobFinderRouter = require('./routes/jobFinder.routes');
+const adminJobRouter = require('./routes/adminJob.routes');
+const jobSuggestionRouter = require('./routes/jobSuggestion.routes');
 
 /* using all the routes here*/
 app.use('/api/auth', authRouter);
@@ -32,5 +34,7 @@ app.use('/api/agents/resume-optimization', resumeOptimizationRouter);
 app.use('/api/agents/application-preparation', applicationPreparationRouter);
 app.use('/api/agents/applied', appliedJobRouter);
 app.use('/api/agents/job-finder', jobFinderRouter);
+app.use('/api/admin', adminJobRouter);
+app.use('/api/agents/suggestions', jobSuggestionRouter);
 
 module.exports = app;

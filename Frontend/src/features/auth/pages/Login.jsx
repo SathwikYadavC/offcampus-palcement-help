@@ -15,8 +15,8 @@ const Login = () => {
         e.preventDefault();
         setError('');
         try {
-            await handleLogin(email, password);
-            navigate('/');
+            const user = await handleLogin(email, password);
+            navigate(user?.role === 'admin' ? '/admin/whatsapp-jobs' : '/dashboard');
         } catch (err) {
             setError(err.response?.data?.message || 'Unable to log in. Please try again.');
         }

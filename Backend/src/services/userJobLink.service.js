@@ -28,7 +28,7 @@ async function linkJobsToUser(
                     matchProcessedAt: null
                 }
             },
-            { upsert: true, new: true, setDefaultsOnInsert: true }
+            { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
         );
         if (doc) {
             links.push(doc);
